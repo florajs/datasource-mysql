@@ -153,21 +153,77 @@ describe('flora request processing', () => {
         });
     });
 
-    it('should query available results if "page" attribute is set in request', async () => {
-        await ctx.insert(table, [
-            { id: 1, col1: 'foo' },
-            { id: 2, col1: 'bar' }
-        ]);
-        const result = await ds.process({
-            database,
-            attributes: ['col1'],
-            queryAstRaw: astTpl,
-            limit: 1,
-            page: 2
+    describe('pagination', () => {
+        const orderByRegex = /\border\s+by\b/gi;
+
+        it('should query available results if "page" attribute is set in request', async () => {
+            await ctx.insert(table, [
+                { id: 1, col1: 'foo' },
+                { id: 2, col1: 'bar' }
+            ]);
+            const result = await ds.process({
+                database,
+                attributes: ['id', 'col1'],
+                queryAstRaw: astTpl,
+                order: [{ attribute: 'col1', direction: 'DESC' }],
+                limit: 1,
+                page: 2
+            });
+
+            assert.ok(Object.hasOwn(result, 'totalCount'));
+            assert.equal(result.totalCount, 2);
+            assert.deepEqual(result.data, [{ id: 2, col1: 'bar' }]);
         });
 
-        assert.ok(Object.hasOwn(result, 'totalCount'));
-        assert.equal(result.totalCount, 2);
+        it('should count only rows matching the filter', async () => {
+            await ctx.insert(table, [
+                { id: 1, col1: 'foo' },
+                { id: 2, col1: 'bar' },
+                { id: 3, col1: 'foobar' }
+            ]);
+            const result = await ds.process({
+                database,
+                attributes: ['id', 'col1'],
+                queryAstRaw: astTpl,
+                filter: [[{ attribute: 'col1', operator: 'like', value: 'foo' }]],
+                limit: 1,
+                page: 1
+            });
+
+            assert.equal(result.totalCount, 2);
+            assert.equal(result.data.length, 1);
+        });
+
+        it('should not use SQL_CALC_FOUND_ROWS/FOUND_ROWS()', async () => {
+            const _explain = {};
+            await ds.process({ database, attributes: ['col1'], queryAstRaw: astTpl, limit: 1, page: 2, _explain });
+
+            assert.doesNotMatch(_explain.sql, /SQL_CALC_FOUND_ROWS/i);
+            assert.doesNotMatch(_explain.totalCountSql, /FOUND_ROWS/i);
+            assert.match(_explain.totalCountSql, /^SELECT COUNT\(\*\) AS "totalCount" FROM \(/);
+        });
+
+        it('should remove ORDER BY clause from count sub-query', async () => {
+            const querySpy = mock.method(ds, '_query');
+            const _explain = {};
+
+            await ds.process({
+                database,
+                attributes: ['col1'],
+                queryAstRaw: astTpl,
+                order: [{ attribute: 'col1', direction: 'DESC' }],
+                limit: 1,
+                page: 2,
+                _explain
+            });
+
+            assert.doesNotMatch(_explain.totalCountSql, orderByRegex, 'count query should not contain ORDER BY clause');
+            assert.equal(querySpy.mock.callCount(), 1);
+            const [, sql] = querySpy.mock.calls[0].arguments;
+            assert.equal((sql.match(orderByRegex) || []).length, 1);
+
+            querySpy.mock.restore();
+        });
     });
 
     it('should respect useMaster flag', async () => {
