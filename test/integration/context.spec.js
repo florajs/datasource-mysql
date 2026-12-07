@@ -281,6 +281,18 @@ describe('context', () => {
 
                 assert.equal(affectedRows, 2);
             });
+
+            it('should store binary data from a Buffer', async () => {
+                const table = 'ctx_insert_buffer';
+                const data = Buffer.from(Array.from({ length: 256 }, (_, i) => i)); // all byte values incl. \0, ', \
+
+                await ctx.exec(`CREATE TABLE ${table} (id INT, data BLOB)`);
+                await ctx.insert(table, { id: 1, data });
+
+                const result = await ctx.queryOne(`SELECT data FROM ${table} WHERE id = 1`);
+                assert.ok(Buffer.isBuffer(result));
+                assert.deepEqual(result, data);
+            });
         });
 
         describe('#update', () => {
@@ -316,6 +328,21 @@ describe('context', () => {
                 const { affectedRows } = await ctx.update(table, { col1: 'test' }, '1 = 1');
                 assert.equal(affectedRows, 2);
             });
+
+            it('should update binary data from a Buffer', async () => {
+                const table = 'ctx_update_buffer';
+                const data = Buffer.from(Array.from({ length: 256 }, (_, i) => i)); // all byte values incl. \0, ', \
+
+                await ctx.exec(`CREATE TABLE ${table} (id INT, data BLOB)`);
+                await ctx.insert(table, { id: 1, data: Buffer.from('old') });
+
+                const { affectedRows } = await ctx.update(table, { data }, { id: 1 });
+                assert.equal(affectedRows, 1);
+
+                const result = await ctx.queryOne(`SELECT data FROM ${table} WHERE id = 1`);
+                assert.ok(Buffer.isBuffer(result));
+                assert.deepEqual(result, data);
+            });
         });
 
         describe('#upsert', () => {
@@ -345,6 +372,21 @@ describe('context', () => {
                     { id: 2, col1: 'changed' },
                     { id: 3, col1: 'new' }
                 ]);
+            });
+
+            it('should update binary data from a Buffer', async () => {
+                const table = 'ctx_upsert_buffer';
+                const data = Buffer.from(Array.from({ length: 256 }, (_, i) => 255 - i)); // all byte values incl. \0, ', \
+
+                await ctx.exec(`CREATE TABLE ${table} (id INT PRIMARY KEY, data BLOB)`);
+                await ctx.insert(table, { id: 1, data: Buffer.from('old') });
+
+                const { affectedRows } = await ctx.upsert(table, { id: 1, data }, { data });
+                assert.equal(affectedRows, 2);
+
+                const result = await ctx.queryOne(`SELECT data FROM ${table} WHERE id = 1`);
+                assert.ok(Buffer.isBuffer(result));
+                assert.deepEqual(result, data);
             });
         });
 
