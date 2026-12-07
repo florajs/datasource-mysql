@@ -213,12 +213,14 @@ describe('context', () => {
             });
         });
 
-        it('throw an error for non-object or non-array values', async () => {
-            await assert.rejects(async () => await ctx.exec('SELECT "id" FROM "t" WHERE "col1" = ?', 'foo'), {
-                name: 'ImplementationError',
-                message: '"values" must be an object or an array'
+        ['foo', null].forEach((values) => {
+            it(`throw an error for ${JSON.stringify(values)} as values`, async () => {
+                await assert.rejects(async () => await ctx.exec('SELECT "id" FROM "t" WHERE "col1" = ?', values), {
+                    name: 'ImplementationError',
+                    message: '"values" must be an object or an array'
+                });
+                assert.equal(ds._query.mock.callCount(), 0);
             });
-            assert.equal(ds._query.mock.callCount(), 0);
         });
     });
 
@@ -279,6 +281,10 @@ describe('context', () => {
                 'foo',
                 'data is neither an object nor an array of objects'
             ],
+            'should reject with an error if a row is not an object': [
+                [{ col1: 1 }, null],
+                'data is neither an object nor an array of objects'
+            ],
             'should reject object values': [{ col1: { id: 1 } }, 'Unsupported value for column "col1"'],
             'should reject object values in an array of objects': [
                 [{ col1: 1 }, { col1: { id: 1 } }],
@@ -324,12 +330,14 @@ describe('context', () => {
             ]);
         });
 
-        it('should reject with an error if data is not set', async () => {
-            await assert.rejects(async () => await ctx.update('t', {}, ''), {
-                name: 'ImplementationError',
-                message: 'data is not set'
+        [{}, null].forEach((data) => {
+            it(`should reject with an error if data is ${JSON.stringify(data)}`, async () => {
+                await assert.rejects(async () => await ctx.update('t', data, ''), {
+                    name: 'ImplementationError',
+                    message: 'data is not set'
+                });
+                assert.equal(ctx.exec.mock.callCount(), 0);
             });
-            assert.equal(ctx.exec.mock.callCount(), 0);
         });
 
         it('should reject with an error if where expression is not set', async () => {
