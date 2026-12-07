@@ -113,6 +113,29 @@ db.update(
 db.delete('profiles', { id: 1000 });
 ```
 
+#### Return values
+
+All write methods (on the context as well as on transactions) resolve with an object containing `affectedRows`; `insert()` and `exec()` additionally return `insertId`:
+
+```js
+const { insertId, affectedRows } = await db.insert('profiles', { firstname: 'Max' });
+const { affectedRows } = await db.update('profiles', { firstname: 'Max' }, { id: 1000 });
+```
+
+`affectedRows` only counts rows that were **actually changed**. Rows matching the `WHERE` clause that already contain the new values are not counted (the MySQL client flag `CLIENT_FOUND_ROWS` is always disabled; a host's `flags` config must be an array and must not contain `CLIENT_FOUND_ROWS` (or `FOUND_ROWS`), otherwise an `ImplementationError` is thrown). Keep in mind that columns like `updatedAt: db.raw('NOW()')` or `ON UPDATE CURRENT_TIMESTAMP` usually change the row anyway.
+
+For `upsert()` (`INSERT … ON DUPLICATE KEY UPDATE`), MySQL reports per row:
+
+| Outcome                         | `affectedRows` |
+| ------------------------------- | -------------- |
+| new row inserted                | 1              |
+| existing row updated            | 2              |
+| existing row, identical values  | 0              |
+
+When upserting multiple rows, `affectedRows` is the sum of these values. It therefore cannot be broken down into inserted and updated rows (e.g. `2` may mean two inserts or one update) – only `0` reliably means that nothing was changed.
+
+`changedRows` is no longer returned, use `affectedRows` instead.
+
 ### Transactions
 
 ```js

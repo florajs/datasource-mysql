@@ -171,6 +171,73 @@ describe('mysql data source', () => {
             assert.equal(cfg.SLAVE_replica.idleTimeout, 20_000);
         });
 
+        it('should always disable FOUND_ROWS flag', () => {
+            const cfg = ds._prepareServerCfg({ host: 'primary', masters: [{ host: 'primary' }] }, 'user');
+
+            assert.deepEqual(cfg.MASTER_primary.flags, ['-FOUND_ROWS']);
+        });
+
+        it('should disable FOUND_ROWS flag in addition to custom flags', () => {
+            const cfg = ds._prepareServerCfg(
+                {
+                    host: 'primary',
+                    masters: [{ host: 'primary', flags: ['COMPRESS'] }],
+                    slaves: [{ host: 'replica', dbCfg: { default: { flags: ['COMPRESS', '-FOUND_ROWS'] } } }]
+                },
+                'user'
+            );
+
+            assert.deepEqual(cfg.MASTER_primary.flags, ['COMPRESS', '-FOUND_ROWS']);
+            assert.deepEqual(cfg.SLAVE_replica.flags, ['COMPRESS', '-FOUND_ROWS', '-FOUND_ROWS']);
+        });
+
+        it('should throw if CLIENT_FOUND_ROWS flag is enabled', () => {
+            for (const flag of ['CLIENT_FOUND_ROWS', 'FOUND_ROWS']) {
+                assert.throws(
+                    () =>
+                        ds._prepareServerCfg(
+                            { host: 'primary', masters: [{ host: 'primary', flags: [flag] }] },
+                            'user'
+                        ),
+                    {
+                        name: 'ImplementationError',
+                        message:
+                            '"CLIENT_FOUND_ROWS" flag for host "primary" is not supported, affectedRows must only count changed rows'
+                    }
+                );
+            }
+            assert.throws(
+                () =>
+                    ds._prepareServerCfg(
+                        {
+                            host: 'primary',
+                            slaves: [{ host: 'replica', dbCfg: { default: { flags: ['COMPRESS', ' found_rows '] } } }]
+                        },
+                        'user'
+                    ),
+                { name: 'ImplementationError' }
+            );
+        });
+
+        it('should throw if flags are not an array', () => {
+            assert.throws(
+                () =>
+                    ds._prepareServerCfg(
+                        { host: 'primary', masters: [{ host: 'primary', flags: 'COMPRESS,FOUND_ROWS' }] },
+                        'user'
+                    ),
+                { name: 'ImplementationError', message: '"flags" config for host "primary" must be an array' }
+            );
+            assert.throws(
+                () =>
+                    ds._prepareServerCfg(
+                        { host: 'primary', slaves: [{ host: 'replica', dbCfg: { default: { flags: 'COMPRESS' } } }] },
+                        'user'
+                    ),
+                { name: 'ImplementationError' }
+            );
+        });
+
         it('should resolve dbCfg profile by database name', () => {
             const cfg = ds._prepareServerCfg(
                 {

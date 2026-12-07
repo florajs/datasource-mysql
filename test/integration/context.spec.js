@@ -284,25 +284,6 @@ describe('context', () => {
         });
 
         describe('#update', () => {
-            it('should return number of changed rows', async () => {
-                const table = 'ctx_update_changed_rows';
-
-                await ctx.exec(`CREATE TABLE ${table} (id INT, col1 VARCHAR(10))`);
-                await ctx.insert(table, [
-                    { id: 1, col1: 'foo' },
-                    { id: 2, col1: 'bar' }
-                ]);
-
-                const { changedRows } = await ctx.update(table, { col1: 'test' }, { id: 1 });
-                assert.equal(changedRows, 1);
-
-                const result = await ctx.query(`SELECT * FROM ${table}`);
-                assert.deepEqual(result, [
-                    { id: 1, col1: 'test' },
-                    { id: 2, col1: 'bar' }
-                ]);
-            });
-
             it('should return number of affected rows', async () => {
                 const table = 'ctx_update_affected_rows';
 
@@ -319,6 +300,50 @@ describe('context', () => {
                 assert.deepEqual(result, [
                     { id: 1, col1: 'test' },
                     { id: 2, col1: 'test' }
+                ]);
+            });
+
+            it('should not count matched rows with identical values', async () => {
+                const table = 'ctx_update_unchanged_rows';
+
+                await ctx.exec(`CREATE TABLE ${table} (id INT, col1 VARCHAR(10))`);
+                await ctx.insert(table, [
+                    { id: 1, col1: 'foo' },
+                    { id: 2, col1: 'bar' },
+                    { id: 3, col1: 'test' }
+                ]);
+
+                const { affectedRows } = await ctx.update(table, { col1: 'test' }, '1 = 1');
+                assert.equal(affectedRows, 2);
+            });
+        });
+
+        describe('#upsert', () => {
+            it('should sum up affectedRows per row (1 = inserted, 2 = updated, 0 = unchanged)', async () => {
+                const table = 'ctx_upsert_multiple_rows';
+
+                await ctx.exec(`CREATE TABLE ${table} (id INT PRIMARY KEY, col1 VARCHAR(10))`);
+                await ctx.insert(table, [
+                    { id: 1, col1: 'foo' },
+                    { id: 2, col1: 'bar' }
+                ]);
+
+                const { affectedRows } = await ctx.upsert(
+                    table,
+                    [
+                        { id: 1, col1: 'foo' }, // unchanged: 0
+                        { id: 2, col1: 'changed' }, // updated: 2
+                        { id: 3, col1: 'new' } // inserted: 1
+                    ],
+                    ['col1']
+                );
+                assert.equal(affectedRows, 3);
+
+                const result = await ctx.query(`SELECT id, col1 FROM ${table} ORDER BY id`);
+                assert.deepEqual(result, [
+                    { id: 1, col1: 'foo' },
+                    { id: 2, col1: 'changed' },
+                    { id: 3, col1: 'new' }
                 ]);
             });
         });
@@ -348,7 +373,6 @@ describe('context', () => {
 
             Object.entries({
                 affectedRows: 1,
-                changedRows: 1,
                 insertId: 0
             }).forEach(([property, value]) => {
                 it(`should resolve/return with ${property} property`, async () => {
@@ -356,7 +380,7 @@ describe('context', () => {
 
                     await ctx.exec(`CREATE TABLE ${table} (id INT, col1 VARCHAR(10))`);
                     await ctx.insert(table, [{ id: 1, col1: 'foo' }]);
-                    const result = await ctx.exec(`UPDATE ${table} SET col1 = 'changedRows' WHERE id = 1`);
+                    const result = await ctx.exec(`UPDATE ${table} SET col1 = 'bar' WHERE id = 1`);
 
                     assert.ok(Object.hasOwn(result, property));
                     assert.equal(result[property], value);

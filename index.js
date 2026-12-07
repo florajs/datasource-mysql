@@ -305,7 +305,22 @@ class DataSource {
             .flatMap((type) => serverCfg[type].map((hostCfg) => ({ type, hostCfg })))
             .reduce((cfg, { type, hostCfg }) => {
                 const serverType = type.slice(0, -1).toUpperCase();
-                cfg[`${serverType}_${hostCfg.host}`] = { ...baseCfg, ...resolveHostCfg(hostCfg, database) };
+                const resolved = { ...baseCfg, ...resolveHostCfg(hostCfg, database) };
+                if (Object.hasOwn(resolved, 'flags') && !Array.isArray(resolved.flags)) {
+                    throw new ImplementationError(`"flags" config for host "${hostCfg.host}" must be an array`);
+                }
+                if (
+                    resolved.flags?.some((flag) =>
+                        ['FOUND_ROWS', 'CLIENT_FOUND_ROWS'].includes(String(flag).trim().toUpperCase())
+                    )
+                ) {
+                    throw new ImplementationError(
+                        `"CLIENT_FOUND_ROWS" flag for host "${hostCfg.host}" is not supported, affectedRows must only count changed rows`
+                    );
+                }
+                // Always disable FOUND_ROWS, so affectedRows only counts actually changed rows
+                resolved.flags = [...(resolved.flags ?? []), '-FOUND_ROWS'];
+                cfg[`${serverType}_${hostCfg.host}`] = resolved;
                 return cfg;
             }, {});
     }

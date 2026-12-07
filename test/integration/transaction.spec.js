@@ -67,21 +67,6 @@ describe('transaction', () => {
     });
 
     describe('#update', () => {
-        it('should return number of changed rows', async () => {
-            const table = 'trx_update_changed_rows';
-
-            await ctx.exec(`CREATE TABLE ${table} (id INT, col1 VARCHAR(10))`);
-            const trx = await ctx.transaction();
-            await trx.insert(table, [
-                { id: 1, col1: 'foo' },
-                { id: 2, col1: 'bar' }
-            ]);
-            const { changedRows } = await trx.update(table, { col1: 'foobar' }, { id: 1 });
-            await trx.commit();
-
-            assert.equal(changedRows, 1);
-        });
-
         it('should return number of affected rows', async () => {
             const table = 'trx_update_affected_rows';
 
@@ -95,6 +80,24 @@ describe('transaction', () => {
             await trx.commit();
 
             assert.ok(affectedRows > 1);
+        });
+
+        it('should not count matched rows with identical values', async () => {
+            const table = 'trx_update_unchanged_rows';
+
+            await ctx.exec(`CREATE TABLE ${table} (id INT, col1 VARCHAR(10))`);
+
+            let affectedRows = null;
+            await ctx.transaction(async (trx) => {
+                await trx.insert(table, [
+                    { id: 1, col1: 'foo' },
+                    { id: 2, col1: 'bar' },
+                    { id: 3, col1: 'test' }
+                ]);
+                ({ affectedRows } = await trx.update(table, { col1: 'test' }, '1 = 1'));
+            });
+
+            assert.equal(affectedRows, 2);
         });
     });
 
@@ -113,6 +116,23 @@ describe('transaction', () => {
     });
 
     describe('#upsert', () => {
+        it('should return affectedRows = 0 when row with identical values exist', async () => {
+            const table = 'trx_upsert_no_update_identical';
+
+            await ctx.exec(`CREATE TABLE ${table} (id INT PRIMARY KEY, col1 VARCHAR(10))`);
+
+            let affectedRows = null;
+            await ctx.transaction(async (trx) => {
+                await trx.insert(table, [{ id: 1, col1: 'foo' }]);
+                ({ affectedRows } = await trx.upsert(table, { id: 1, col1: 'foo' }, { col1: 'foo' }));
+            });
+
+            assert.equal(affectedRows, 0);
+
+            const result = await ctx.query(`SELECT * FROM ${table}`);
+            assert.deepEqual(result, [{ id: 1, col1: 'foo' }]);
+        });
+
         it('should return affectedRows = 1 when inserting a new row', async () => {
             const table = 'trx_upsert_insert_new_row';
 
@@ -146,32 +166,36 @@ describe('transaction', () => {
             assert.deepEqual(row, { id: 1, col1: 'test' });
         });
 
-        it('should return affectedRows = 0 when row with identical values exist', { skip: true }, async () => {
-            const table = 'trx_upsert_no_update_identical';
+        it('should sum up affectedRows per row (1 = inserted, 2 = updated, 0 = unchanged)', async () => {
+            const table = 'trx_upsert_multiple_rows';
 
             await ctx.exec(`CREATE TABLE ${table} (id INT PRIMARY KEY, col1 VARCHAR(10))`);
 
             let affectedRows = null;
             await ctx.transaction(async (trx) => {
-                await trx.insert(table, [{ id: 1, col1: 'foo' }]);
-                ({ affectedRows } = await trx.upsert(table, { id: 1, col1: 'foo' }, { col1: 'foo' }));
+                await trx.insert(table, [
+                    { id: 2, col1: 'foo' },
+                    { id: 3, col1: 'bar' }
+                ]);
+                ({ affectedRows } = await trx.upsert(
+                    table,
+                    [
+                        { id: 1, col1: 'new' }, // inserted: 1
+                        { id: 2, col1: 'changed' }, // updated: 2
+                        { id: 3, col1: 'bar' } // unchanged: 0
+                    ],
+                    ['col1']
+                ));
             });
 
-            assert.equal(affectedRows, 0);
+            assert.equal(affectedRows, 3);
 
-            const result = await ctx.query(`SELECT * FROM ${table}`);
-            assert.deepEqual(result, [{ id: 1, col1: 'foo' }]);
-        });
-
-        it('should return number of changed rows', async () => {
-            const table = 'trx_upsert_changed_rows';
-
-            await ctx.exec(`CREATE TABLE ${table} (id INT PRIMARY KEY, col1 VARCHAR(10))`);
-            const trx = await ctx.transaction();
-            const { changedRows } = await trx.upsert(table, { id: 1, col1: 'foobar' }, ['col1']);
-            await trx.commit();
-
-            assert.equal(changedRows, 0);
+            const result = await ctx.query(`SELECT id, col1 FROM ${table} ORDER BY id`);
+            assert.deepEqual(result, [
+                { id: 1, col1: 'new' },
+                { id: 2, col1: 'changed' },
+                { id: 3, col1: 'bar' }
+            ]);
         });
 
         it('should accept data as an object', async () => {
@@ -395,7 +419,6 @@ describe('transaction', () => {
 
         Object.entries({
             affectedRows: 1,
-            changedRows: 1,
             insertId: 0
         }).forEach(([property, value]) => {
             it(`should resolve/return with ${property} property`, async () => {
@@ -405,7 +428,7 @@ describe('transaction', () => {
                 await ctx.exec(`CREATE TABLE ${table} (id INT PRIMARY KEY, col1 VARCHAR(10))`);
                 await ctx.transaction(async (trx) => {
                     await trx.insert(table, [{ id: 1, col1: 'foo' }]);
-                    result = await trx.exec(`UPDATE ${table} SET col1 = 'affectedRows' WHERE id = 1`);
+                    result = await trx.exec(`UPDATE ${table} SET col1 = 'bar' WHERE id = 1`);
                 });
 
                 assert.ok(Object.hasOwn(result, property));
