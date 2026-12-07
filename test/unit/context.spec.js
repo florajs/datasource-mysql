@@ -249,6 +249,13 @@ describe('context', () => {
             ]);
         });
 
+        it('should not interpret format specifiers in table name', async () => {
+            await ctx.insert('t%s%%', { col1: 'val1' });
+
+            const [call] = ctx.exec.mock.calls;
+            assert.deepEqual(call.arguments, ["INSERT INTO `t%s%%` (`col1`) VALUES ('val1')"]);
+        });
+
         it('should accept rows with columns in different order', async () => {
             await ctx.insert('t', [
                 { col1: 'val1', col2: 1 },
