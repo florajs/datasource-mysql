@@ -249,6 +249,7 @@ describe('context', () => {
 
         Object.entries({
             'should reject with an error if data is not set': [undefined, 'data parameter is required'],
+            'should reject with an error if data is an empty array': [[], 'data must not be an empty array'],
             'should reject with an error if data neither an object nor an array': [
                 'foo',
                 'data is neither an object nor an array of objects'
@@ -343,7 +344,8 @@ describe('context', () => {
                 { col1: 'val1' },
                 { id: { id: 1 } },
                 'Unsupported value for column "id"'
-            ]
+            ],
+            'should reject an empty where object': [{ col1: 'val1' }, {}, 'where expression is not set']
         }).forEach(([description, [data, where, message]]) =>
             it(description, async () => {
                 await assert.rejects(async () => ctx.update('t', data, where), {
@@ -401,6 +403,16 @@ describe('context', () => {
             'should reject empty arrays in where clause': [
                 { col1: [] },
                 'Empty arrays in WHERE clause are not supported'
+            ],
+            'should reject an empty where object': [{}, 'where expression is not set'],
+            'should reject null as where expression': [null, 'where expression is not set'],
+            'should reject undefined values in where clause': [
+                { id: undefined },
+                'Undefined value for column "id" in WHERE clause'
+            ],
+            'should reject undefined values in where clause arrays': [
+                { id: [1, undefined] },
+                'Undefined value for column "id" in WHERE clause'
             ],
             'should reject object values in where clause': [{ id: { id: 1 } }, 'Unsupported value for column "id"'],
             'should reject object values in where clause arrays': [
