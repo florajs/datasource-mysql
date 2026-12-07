@@ -59,6 +59,19 @@ describe('context', () => {
                 message: 'Invalid value for db (database) property'
             });
         });
+
+        it('should not modify the passed context object', () => {
+            const options = { db, useMaster: true };
+            const context = ds.getContext(options);
+
+            assert.deepEqual(options, { db, useMaster: true });
+            assert.deepEqual(context.ctx, { db, type: 'MASTER', server: 'default' });
+        });
+
+        it('should not use a master connection if useMaster is false', () => {
+            const context = ds.getContext({ db, useMaster: false });
+            assert.deepEqual(context.ctx, { db, server: 'default' });
+        });
     });
 
     describe('#query', () => {

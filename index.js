@@ -254,10 +254,6 @@ class DataSource {
     }
 
     getContext(ctx) {
-        if (Object.hasOwn(ctx, 'useMaster') && !!ctx.useMaster) {
-            ctx.type = 'MASTER';
-            delete ctx.useMaster;
-        }
         return new Context(this, ctx);
     }
 
