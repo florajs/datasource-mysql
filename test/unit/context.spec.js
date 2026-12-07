@@ -247,9 +247,34 @@ describe('context', () => {
             ]);
         });
 
+        it('should accept rows with columns in different order', async () => {
+            await ctx.insert('t', [
+                { col1: 'val1', col2: 1 },
+                { col2: 2, col1: 'val2' }
+            ]);
+
+            const [call] = ctx.exec.mock.calls;
+            assert.deepEqual(call.arguments, ["INSERT INTO `t` (`col1`, `col2`) VALUES ('val1', 1), ('val2', 2)"]);
+        });
+
         Object.entries({
             'should reject with an error if data is not set': [undefined, 'data parameter is required'],
             'should reject with an error if data is an empty array': [[], 'data must not be an empty array'],
+            'should reject rows with missing columns': [
+                [{ col1: 1, col2: 2 }, { col1: 3 }],
+                'Row 1 has different columns than row 0'
+            ],
+            'should reject rows with additional columns': [
+                [{ col1: 1 }, { col1: 2 }, { col1: 3, col2: 4 }],
+                'Row 2 has different columns than row 0'
+            ],
+            'should reject rows with different columns': [
+                [
+                    { col1: 1, col2: 2 },
+                    { col1: 3, col3: 4 }
+                ],
+                'Row 1 has different columns than row 0'
+            ],
             'should reject with an error if data neither an object nor an array': [
                 'foo',
                 'data is neither an object nor an array of objects'

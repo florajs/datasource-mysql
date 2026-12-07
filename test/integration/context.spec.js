@@ -101,7 +101,7 @@ describe('context', () => {
             const table = 'ctx_queryrow_params_object';
 
             await ctx.exec(`CREATE TABLE ${table} (id INT)`);
-            await ctx.insert(table, [{ id: 1 }, { id: 2, col: 'bar' }]);
+            await ctx.insert(table, [{ id: 1 }, { id: 2 }]);
             const row = await ctx.queryRow(`SELECT id FROM ${table} WHERE id = :id`, { id: 1 });
 
             assert.deepEqual({ ...row }, { id: 1 });
@@ -111,7 +111,7 @@ describe('context', () => {
             const table = 'ctx_queryrow_typecasted_result';
 
             await ctx.exec(`CREATE TABLE ${table} (id INT)`);
-            await ctx.insert(table, [{ id: 1 }, { id: 2, col1: 'bar' }]);
+            await ctx.insert(table, [{ id: 1 }, { id: 2 }]);
             const row = await ctx.queryRow(`SELECT id FROM ${table} WHERE id = 1`);
 
             assert.equal(row.id, 1);
