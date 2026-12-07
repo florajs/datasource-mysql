@@ -247,19 +247,32 @@ describe('context', () => {
             ]);
         });
 
-        it('should reject with an error if data is not set', async () => {
-            await assert.rejects(async () => await ctx.insert('t'), {
-                name: 'ImplementationError',
-                message: 'data parameter is required'
-            });
-        });
+        Object.entries({
+            'should reject with an error if data is not set': [undefined, 'data parameter is required'],
+            'should reject with an error if data neither an object nor an array': [
+                'foo',
+                'data is neither an object nor an array of objects'
+            ],
+            'should reject object values': [{ col1: { id: 1 } }, 'Unsupported value for column "col1"'],
+            'should reject object values in an array of objects': [
+                [{ col1: 1 }, { col1: { id: 1 } }],
+                'Unsupported value for column "col1"'
+            ]
+        }).forEach(([description, [data, message]]) =>
+            it(description, async () => {
+                await assert.rejects(async () => await ctx.insert('t', data), {
+                    name: 'ImplementationError',
+                    message
+                });
+                assert.equal(ctx.exec.mock.callCount(), 0);
+            })
+        );
 
-        it('should reject with an error if data neither an object nor an array', async () => {
-            await assert.rejects(async () => await ctx.insert('t', 'foo'), {
-                name: 'ImplementationError',
-                message: 'data is neither an object nor an array of objects'
-            });
-            assert.equal(ctx.exec.mock.callCount(), 0);
+        it('should accept Buffer and BigInt values', async () => {
+            await ctx.insert('t', { col1: Buffer.from('abc'), col2: 9007199254740993n });
+
+            const [call] = ctx.exec.mock.calls;
+            assert.deepEqual(call.arguments, ["INSERT INTO `t` (`col1`, `col2`) VALUES (X'616263', 9007199254740993)"]);
         });
     });
 
@@ -315,12 +328,31 @@ describe('context', () => {
             assert.deepEqual(call.arguments, [`UPDATE \`t\` SET \`col1\` = 'val1' WHERE \`col2\` IN (1, 'abc', NULL)`]);
         });
 
-        it('should reject empty arrays in where clause', async () => {
-            await assert.rejects(async () => ctx.update('t', { col1: 'val1' }, { col1: [] }), {
-                name: 'ImplementationError',
-                message: 'Empty arrays in WHERE clause are not supported'
-            });
-        });
+        Object.entries({
+            'should reject empty arrays in where clause': [
+                { col1: 'val1' },
+                { col1: [] },
+                'Empty arrays in WHERE clause are not supported'
+            ],
+            'should reject object values in data': [
+                { col1: { col2: 1 } },
+                { id: 1 },
+                'Unsupported value for column "col1"'
+            ],
+            'should reject object values in where clause': [
+                { col1: 'val1' },
+                { id: { id: 1 } },
+                'Unsupported value for column "id"'
+            ]
+        }).forEach(([description, [data, where, message]]) =>
+            it(description, async () => {
+                await assert.rejects(async () => ctx.update('t', data, where), {
+                    name: 'ImplementationError',
+                    message
+                });
+                assert.equal(ctx.exec.mock.callCount(), 0);
+            })
+        );
     });
 
     describe('#delete', () => {
@@ -365,12 +397,25 @@ describe('context', () => {
             assert.deepEqual(call.arguments, [`DELETE FROM \`t\` WHERE \`col1\` IN (1, 'abc', NULL)`]);
         });
 
-        it('should reject empty arrays in where clause', async () => {
-            await assert.rejects(async () => ctx.delete('t', { col1: [] }), {
-                name: 'ImplementationError',
-                message: 'Empty arrays in WHERE clause are not supported'
-            });
-        });
+        Object.entries({
+            'should reject empty arrays in where clause': [
+                { col1: [] },
+                'Empty arrays in WHERE clause are not supported'
+            ],
+            'should reject object values in where clause': [{ id: { id: 1 } }, 'Unsupported value for column "id"'],
+            'should reject object values in where clause arrays': [
+                { id: [1, { id: 1 }] },
+                'Unsupported value for column "id"'
+            ]
+        }).forEach(([description, [where, message]]) =>
+            it(description, async () => {
+                await assert.rejects(async () => ctx.delete('t', where), {
+                    name: 'ImplementationError',
+                    message
+                });
+                assert.equal(ctx.exec.mock.callCount(), 0);
+            })
+        );
     });
 
     describe('#upsert', () => {
@@ -404,6 +449,14 @@ describe('context', () => {
                 assert.equal(ctx.exec.mock.callCount(), 0);
             })
         );
+
+        it('should reject object values in assignment list', async () => {
+            await assert.rejects(() => ctx.upsert('t', { col1: 'val1' }, { col1: { col2: 1 } }), {
+                name: 'ImplementationError',
+                message: 'Unsupported value for column "col1"'
+            });
+            assert.equal(ctx.exec.mock.callCount(), 0);
+        });
 
         it('should accept assignment list as an array of column names', async () => {
             await ctx.upsert('t', { col1: 'val1', col2: 1, col3: ctx.raw('NOW()') }, ['col1', 'col2']);
