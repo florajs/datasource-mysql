@@ -371,6 +371,27 @@ describe('context', () => {
             });
         });
 
+        it('should throw an Implementation error if update array contains non-strings', async () => {
+            await assert.rejects(() => ctx.upsert('t', { col1: 'val1' }, ['col1', 1]), {
+                name: 'ImplementationError',
+                message: 'Update parameter must be either an object or an array of strings'
+            });
+            assert.equal(ctx.exec.mock.callCount(), 0);
+        });
+
+        Object.entries({
+            array: [],
+            object: {}
+        }).forEach(([label, update]) =>
+            it(`should throw an Implementation error if update ${label} is empty`, async () => {
+                await assert.rejects(() => ctx.upsert('t', { col1: 'val1' }, update), {
+                    name: 'ImplementationError',
+                    message: 'Update parameter must not be empty'
+                });
+                assert.equal(ctx.exec.mock.callCount(), 0);
+            })
+        );
+
         it('should accept assignment list as an array of column names', async () => {
             await ctx.upsert('t', { col1: 'val1', col2: 1, col3: ctx.raw('NOW()') }, ['col1', 'col2']);
 
