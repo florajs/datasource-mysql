@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { before, after, afterEach, describe, it, mock } = require('node:test');
+const { before, after, afterEach, describe, it } = require('node:test');
 
 const astTpl = require('../ast-tpl');
 const { FloraMysqlFactory } = require('../FloraMysqlFactory');
@@ -170,7 +170,7 @@ describe('flora request processing', () => {
         assert.equal(result.totalCount, 2);
     });
 
-    it('should respect useMaster flag', async () => {
+    it('should respect useMaster flag', async (t) => {
         const floraRequest = {
             database,
             useMaster: true,
@@ -180,19 +180,17 @@ describe('flora request processing', () => {
             page: 2
         };
 
-        mock.method(ds, '_query');
+        t.mock.method(ds, '_query');
         await ds.process(floraRequest);
 
         const [call] = ds._query.mock.calls;
         const [ctx] = call.arguments;
         assert.ok(Object.hasOwn(ctx, 'type'));
         assert.equal(ctx.type, 'MASTER');
-
-        ds._query.mock.restore();
     });
 
-    it('should use modified query AST', async () => {
-        mock.method(ds, '_query');
+    it('should use modified query AST', async (t) => {
+        t.mock.method(ds, '_query');
         const floraRequest = {
             database,
             attributes: ['col1'],
@@ -215,8 +213,6 @@ describe('flora request processing', () => {
         const [, sql] = call.arguments;
 
         assert.equal(sql, `SELECT "${table}"."col1" FROM "${table}" WHERE "${table}"."id" < 0`);
-
-        ds._query.mock.restore();
     });
 
     it('should not handle stored JSON', async () => {

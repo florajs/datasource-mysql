@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { after, describe, it, mock } = require('node:test');
+const { after, describe, it } = require('node:test');
 const PoolConnection = require('mysql2/promise').PromisePoolConnection;
 
 const { FloraMysqlFactory } = require('../FloraMysqlFactory');
@@ -15,14 +15,12 @@ describe('datasource-mysql', () => {
     after(() => ds.close());
 
     describe('query method', () => {
-        it('should release pool connections manually', async () => {
-            mock.method(PoolConnection.prototype, 'release');
+        it('should release pool connections manually', async (t) => {
+            t.mock.method(PoolConnection.prototype, 'release');
 
             await ctx.query('SELECT 1 FROM dual');
 
             assert.equal(PoolConnection.prototype.release.mock.callCount(), 1);
-
-            PoolConnection.prototype.release.mock.restore();
         });
     });
 });
