@@ -11,6 +11,15 @@ const optimizeAST = require('./lib/sql-query-optimizer');
 const status = require('./lib/connection-status');
 
 const Context = require('./lib/context');
+const { PRIMARY, REPLICA } = require('./lib/connection-type');
+
+/**
+ * Connection pools of a server for a single database.
+ *
+ * @typedef {Object} ConnectionPools
+ * @property {import('mysql2/promise').Pool} primary - read-write endpoint
+ * @property {import('mysql2/promise').Pool} [replica] - read-only endpoint (optional)
+ */
 
 /**
  * Check if flora request attribute has column or alias equivalent in SQL query.
@@ -170,7 +179,7 @@ class DataSource {
     constructor(api, config) {
         this._log = api.log.child({ component: 'datasource-mysql' });
         this._config = config;
-        /** @type {{ [server: string]: { [database: string]: import('mysql2/promise').PoolCluster } }} */
+        /** @type {{ [server: string]: { [database: string]: ConnectionPools } }} */
         this._pools = {};
         this._status = config._status;
 
@@ -195,7 +204,7 @@ class DataSource {
         }
 
         dsConfig.queryAstRaw = ast;
-        dsConfig.useMaster = dsConfig.useMaster === 'true';
+        dsConfig.usePrimary = dsConfig.usePrimary === 'true';
     }
 
     /**
@@ -205,7 +214,7 @@ class DataSource {
      * @param {string}      request.server
      * @param {string}      request.database
      * @param {number}      request.page
-     * @param {boolean=}    request.useMaster
+     * @param {boolean=}    request.usePrimary
      * @param {Object=}     request.queryAst
      * @param {Array}       request.attributes
      * @param {Object=}     request._explain
@@ -213,7 +222,7 @@ class DataSource {
      * @returns {Promise}
      */
     async process(request) {
-        const { server = 'default', database, useMaster = false, _explain = {} } = request;
+        const { server = 'default', database, usePrimary = false, _explain = {} } = request;
         let sql;
 
         if (!Object.hasOwn(request, 'queryAst')) this.buildSqlAst(request);
@@ -226,7 +235,7 @@ class DataSource {
         if (request.page) sql += '; SELECT FOUND_ROWS() AS totalCount';
         if (request._status) request._status.set({ server, database, sql });
 
-        return this._query({ type: useMaster ? 'MASTER' : 'SLAVE', server, db: database }, sql, _explain)
+        return this._query({ type: usePrimary ? PRIMARY : REPLICA, server, db: database }, sql, _explain)
             .then(({ results }) => ({
                 data: !request.page ? results : results[0],
                 totalCount: !request.page ? null : parseInt(results[1][0].totalCount, 10)
@@ -244,9 +253,11 @@ class DataSource {
         const connectionPools = [];
 
         for (const [server, dbs] of Object.entries(this._pools)) {
-            for (const [database, pool] of Object.entries(dbs)) {
-                this._log.debug('closing MySQL pool "%s" at "%s"', database, server);
-                connectionPools.push(pool.end());
+            for (const [database, pools] of Object.entries(dbs)) {
+                for (const [type, pool] of Object.entries(pools)) {
+                    this._log.debug('closing MySQL %s pool "%s" at "%s"', type, database, server);
+                    connectionPools.push(pool.end());
+                }
             }
         }
 
@@ -273,12 +284,18 @@ class DataSource {
     }
 
     /**
+     * Build pool configs for the primary (read-write) and the optional replica (read-only) endpoint.
+     *
      * @param {Object} serverCfg
      * @param {string} database
-     * @return {Object}
+     * @return {{ primary: Object, replica?: Object }}
      * @private
      */
     _prepareServerCfg(serverCfg, database) {
+        if (!Object.hasOwn(serverCfg, PRIMARY)) {
+            throw new ImplementationError(`Server config must contain a "${PRIMARY}" host config`);
+        }
+
         const baseCfg = {
             host: serverCfg.host,
             port: serverCfg.port || 3306,
@@ -296,55 +313,63 @@ class DataSource {
             gracefulEnd: true
         };
 
-        return ['masters', 'slaves']
-            .filter((type) => Object.hasOwn(serverCfg, type) && Array.isArray(serverCfg[type]))
-            .flatMap((type) => serverCfg[type].map((hostCfg) => ({ type, hostCfg })))
-            .reduce((cfg, { type, hostCfg }) => {
-                const serverType = type.slice(0, -1).toUpperCase();
-                const resolved = { ...baseCfg, ...resolveHostCfg(hostCfg, database) };
-                if (Object.hasOwn(resolved, 'flags') && !Array.isArray(resolved.flags)) {
-                    throw new ImplementationError(`"flags" config for host "${hostCfg.host}" must be an array`);
-                }
-                if (
-                    resolved.flags?.some((flag) =>
-                        ['FOUND_ROWS', 'CLIENT_FOUND_ROWS'].includes(String(flag).trim().toUpperCase())
-                    )
-                ) {
-                    throw new ImplementationError(
-                        `"CLIENT_FOUND_ROWS" flag for host "${hostCfg.host}" is not supported, affectedRows must only count changed rows`
-                    );
-                }
-                // Always disable FOUND_ROWS, so affectedRows only counts actually changed rows
-                resolved.flags = [...(resolved.flags ?? []), '-FOUND_ROWS'];
-                cfg[`${serverType}_${hostCfg.host}`] = resolved;
-                return cfg;
-            }, {});
+        return Object.fromEntries(
+            [PRIMARY, REPLICA]
+                .filter((type) => Object.hasOwn(serverCfg, type))
+                .map((type) => {
+                    const hostCfg = serverCfg[type];
+                    if (hostCfg === null || typeof hostCfg !== 'object' || Array.isArray(hostCfg)) {
+                        throw new ImplementationError(`Server option "${type}" must be a single host config object`);
+                    }
+
+                    const resolved = { ...baseCfg, ...resolveHostCfg(hostCfg, database) };
+                    if (Object.hasOwn(resolved, 'flags') && !Array.isArray(resolved.flags)) {
+                        throw new ImplementationError(`"flags" config for host "${hostCfg.host}" must be an array`);
+                    }
+                    if (
+                        resolved.flags?.some((flag) =>
+                            ['FOUND_ROWS', 'CLIENT_FOUND_ROWS'].includes(String(flag).trim().toUpperCase())
+                        )
+                    ) {
+                        throw new ImplementationError(
+                            `"CLIENT_FOUND_ROWS" flag for host "${hostCfg.host}" is not supported, affectedRows must only count changed rows`
+                        );
+                    }
+                    // Always disable FOUND_ROWS, so affectedRows only counts actually changed rows
+                    resolved.flags = [...(resolved.flags ?? []), '-FOUND_ROWS'];
+
+                    return [type, resolved];
+                })
+        );
     }
 
     /**
+     * Get (or lazily create) the connection pools for a server and database.
+     *
      * @param {string} server
      * @param {string} database
-     * @returns {import('mysql2/promise').PoolCluster}
+     * @returns {ConnectionPools}
      * @private
      */
-    _getConnectionPool(server, database) {
+    _getConnectionPools(server, database) {
         if (this._pools[server]?.[database]) {
             return this._pools[server][database];
         }
 
-        this._log.trace('creating MySQL pool "%s"', database);
+        if (!Object.hasOwn(this._config.servers ?? {}, server)) {
+            throw new ImplementationError(`Server "${server}" is not configured`);
+        }
 
-        const pool = mysql.createPoolCluster({ restoreNodeTimeout: 5000 });
-        const serverCfg = this._config.servers[server];
-        const clusterCfg = this._prepareServerCfg(serverCfg, database);
+        this._log.trace('creating MySQL pools for "%s" at "%s"', database, server);
 
-        Object.keys(clusterCfg)
-            .filter((serverId) => Object.hasOwn(clusterCfg, serverId))
-            .forEach((serverId) => pool.add(serverId, clusterCfg[serverId]));
+        const poolCfgs = this._prepareServerCfg(this._config.servers[server], database);
+        const pools = Object.fromEntries(
+            Object.entries(poolCfgs).map(([type, poolCfg]) => [type, mysql.createPool(poolCfg)])
+        );
 
-        if (typeof this._pools[server] !== 'object') this._pools[server] = {};
-        this._pools[server][database] = pool;
-        return pool;
+        this._pools[server] ??= {};
+        this._pools[server][database] = pools;
+        return pools;
     }
 
     /**
@@ -384,16 +409,16 @@ class DataSource {
      * @private
      */
     async _getConnection({ type, server, db }) {
-        /** @type {import('mysql2/promise').PoolConnection} */
-        let poolConnection;
-        try {
-            poolConnection = await this._getConnectionPool(server, db).getConnection(`${type}*`);
-        } catch (err) {
-            if (type === 'SLAVE' && err.code === 'POOL_NOEXIST') {
-                return await this._getConnection({ type: 'MASTER', server, db });
-            }
-            throw err;
+        if (type !== PRIMARY && type !== REPLICA) {
+            throw new ImplementationError(`Unknown connection type "${type}"`);
         }
+
+        const pools = this._getConnectionPools(server, db);
+        // without a configured replica, read queries are executed on the primary
+        const pool = pools[type] ?? pools[PRIMARY];
+
+        /** @type {import('mysql2/promise').PoolConnection} */
+        const poolConnection = await pool.getConnection();
 
         if (Object.hasOwn(poolConnection.connection, '_floraInitialized')) return poolConnection;
 

@@ -4,12 +4,13 @@ const assert = require('node:assert/strict');
 const { afterEach, beforeEach, describe, it, mock } = require('node:test');
 
 const { FloraMysqlFactory, defaultCfg } = require('../FloraMysqlFactory');
+const { PRIMARY, REPLICA } = require('../../lib/connection-type');
 
 describe('context', () => {
     const testCfg = {
         ...defaultCfg,
         servers: {
-            default: { masters: [{ host: 'mysql-master.example.com' }], slaves: [{ host: 'mysql-slave.example.com' }] }
+            default: { primary: { host: 'mysql-rw.example.com' }, replica: { host: 'mysql-ro.example.com' } }
         }
     };
     const ds = FloraMysqlFactory.create(testCfg);
@@ -61,15 +62,15 @@ describe('context', () => {
         });
 
         it('should not modify the passed context object', () => {
-            const options = { db, useMaster: true };
+            const options = { db, usePrimary: true };
             const context = ds.getContext(options);
 
-            assert.deepEqual(options, { db, useMaster: true });
-            assert.deepEqual(context.ctx, { db, type: 'MASTER', server: 'default' });
+            assert.deepEqual(options, { db, usePrimary: true });
+            assert.deepEqual(context.ctx, { db, type: PRIMARY, server: 'default' });
         });
 
-        it('should not use a master connection if useMaster is false', () => {
-            const context = ds.getContext({ db, useMaster: false });
+        it('should not use a primary connection if usePrimary is false', () => {
+            const context = ds.getContext({ db, usePrimary: false });
             assert.deepEqual(context.ctx, { db, server: 'default' });
         });
     });
@@ -78,12 +79,12 @@ describe('context', () => {
         beforeEach(() => mock.method(ds, '_query', async () => Promise.resolve({ results: [] })));
         afterEach(() => ds._query.mock.restore());
 
-        it('should use a slave connection', async () => {
+        it('should use a replica connection', async () => {
             const sql = 'SELECT 1 FROM dual';
             await ctx.query(sql);
 
             const [call] = ds._query.mock.calls;
-            assert.deepEqual(call.arguments, [{ type: 'SLAVE', db, server: 'default' }, 'SELECT 1 FROM dual']);
+            assert.deepEqual(call.arguments, [{ type: REPLICA, db, server: 'default' }, 'SELECT 1 FROM dual']);
         });
 
         it('should handle placeholders', async () => {
@@ -91,7 +92,7 @@ describe('context', () => {
 
             const [call] = ds._query.mock.calls;
             assert.deepEqual(call.arguments, [
-                { type: 'SLAVE', db, server: 'default' },
+                { type: REPLICA, db, server: 'default' },
                 `SELECT id FROM "t" WHERE col1 = 'val1'`
             ]);
         });
@@ -101,7 +102,7 @@ describe('context', () => {
 
             const [call] = ds._query.mock.calls;
             assert.deepEqual(call.arguments, [
-                { type: 'SLAVE', db, server: 'default' },
+                { type: REPLICA, db, server: 'default' },
                 `SELECT id FROM "t" WHERE col1 = 'val1'`
             ]);
         });
@@ -111,11 +112,11 @@ describe('context', () => {
         beforeEach(() => mock.method(ds, '_query', async () => Promise.resolve({ results: [] })));
         afterEach(() => ds._query.mock.restore());
 
-        it('should use a master connection', async () => {
+        it('should use a primary connection', async () => {
             await ctx.exec('SELECT 1 FROM dual');
 
             const [call] = ds._query.mock.calls;
-            assert.deepEqual(call.arguments, [{ type: 'MASTER', db, server: 'default' }, 'SELECT 1 FROM dual']);
+            assert.deepEqual(call.arguments, [{ type: PRIMARY, db, server: 'default' }, 'SELECT 1 FROM dual']);
         });
 
         it('should handle placeholders', async () => {
@@ -123,7 +124,7 @@ describe('context', () => {
 
             const [call] = ds._query.mock.calls;
             assert.deepEqual(call.arguments, [
-                { type: 'MASTER', db, server: 'default' },
+                { type: PRIMARY, db, server: 'default' },
                 `SELECT id FROM "t" WHERE col1 = 'val1'`
             ]);
         });
@@ -133,7 +134,7 @@ describe('context', () => {
 
             const [call] = ds._query.mock.calls;
             assert.deepEqual(call.arguments, [
-                { type: 'MASTER', db, server: 'default' },
+                { type: PRIMARY, db, server: 'default' },
                 `SELECT id FROM "t" WHERE col1 = 'val1'`
             ]);
         });

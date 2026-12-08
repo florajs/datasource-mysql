@@ -6,6 +6,7 @@ const { before, after, afterEach, describe, it } = require('node:test');
 const astTpl = require('../ast-tpl');
 const { FloraMysqlFactory } = require('../FloraMysqlFactory');
 const ciCfg = require('./ci-config');
+const { PRIMARY } = require('../../lib/connection-type');
 
 describe('flora request processing', () => {
     const ds = FloraMysqlFactory.create(ciCfg);
@@ -170,10 +171,10 @@ describe('flora request processing', () => {
         assert.equal(result.totalCount, 2);
     });
 
-    it('should respect useMaster flag', async (t) => {
+    it('should respect usePrimary flag', async (t) => {
         const floraRequest = {
             database,
-            useMaster: true,
+            usePrimary: true,
             attributes: ['col1'],
             queryAstRaw: astTpl,
             limit: 1,
@@ -186,7 +187,7 @@ describe('flora request processing', () => {
         const [call] = ds._query.mock.calls;
         const [ctx] = call.arguments;
         assert.ok(Object.hasOwn(ctx, 'type'));
-        assert.equal(ctx.type, 'MASTER');
+        assert.equal(ctx.type, PRIMARY);
     });
 
     it('should use modified query AST', async (t) => {

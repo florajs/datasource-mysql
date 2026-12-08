@@ -5,6 +5,8 @@ const { describe, it } = require('node:test');
 
 const { FloraMysqlFactory } = require('../FloraMysqlFactory');
 const astTpl = require('../ast-tpl');
+const status = require('../../lib/connection-status');
+const { PRIMARY, REPLICA } = require('../../lib/connection-type');
 
 describe('mysql data source', () => {
     const ds = FloraMysqlFactory.create();
@@ -38,6 +40,14 @@ describe('mysql data source', () => {
 
             assert.ok(Object.hasOwn(resourceConfig, 'queryAstRaw'));
             assert.deepEqual(resourceConfig.queryAstRaw, astTpl);
+        });
+
+        it('should convert "usePrimary" option to boolean', () => {
+            const resourceConfig = { database: 'test', table: 't', usePrimary: 'true' };
+
+            ds.prepare(resourceConfig, ['col1']);
+
+            assert.equal(resourceConfig.usePrimary, true);
         });
 
         it('should prepare search attributes', () => {
@@ -161,57 +171,51 @@ describe('mysql data source', () => {
             const cfg = ds._prepareServerCfg(
                 {
                     host: 'primary',
-                    slaves: [{ host: 'replica', connectionLimit: 20, maxIdle: 15, idleTimeout: 20_000 }]
+                    primary: { host: 'primary' },
+                    replica: { host: 'replica', connectionLimit: 20, maxIdle: 15, idleTimeout: 20_000 }
                 },
                 'user'
             );
 
-            assert.equal(cfg.SLAVE_replica.connectionLimit, 20);
-            assert.equal(cfg.SLAVE_replica.maxIdle, 15);
-            assert.equal(cfg.SLAVE_replica.idleTimeout, 20_000);
+            assert.equal(cfg.replica.connectionLimit, 20);
+            assert.equal(cfg.replica.maxIdle, 15);
+            assert.equal(cfg.replica.idleTimeout, 20_000);
         });
 
         it('should always disable FOUND_ROWS flag', () => {
-            const cfg = ds._prepareServerCfg({ host: 'primary', masters: [{ host: 'primary' }] }, 'user');
+            const cfg = ds._prepareServerCfg({ primary: { host: 'primary' } }, 'user');
 
-            assert.deepEqual(cfg.MASTER_primary.flags, ['-FOUND_ROWS']);
+            assert.deepEqual(cfg.primary.flags, ['-FOUND_ROWS']);
         });
 
         it('should disable FOUND_ROWS flag in addition to custom flags', () => {
             const cfg = ds._prepareServerCfg(
                 {
                     host: 'primary',
-                    masters: [{ host: 'primary', flags: ['COMPRESS'] }],
-                    slaves: [{ host: 'replica', dbCfg: { default: { flags: ['COMPRESS', '-FOUND_ROWS'] } } }]
+                    primary: { host: 'primary', flags: ['COMPRESS'] },
+                    replica: { host: 'replica', dbCfg: { default: { flags: ['COMPRESS', '-FOUND_ROWS'] } } }
                 },
                 'user'
             );
 
-            assert.deepEqual(cfg.MASTER_primary.flags, ['COMPRESS', '-FOUND_ROWS']);
-            assert.deepEqual(cfg.SLAVE_replica.flags, ['COMPRESS', '-FOUND_ROWS', '-FOUND_ROWS']);
+            assert.deepEqual(cfg.primary.flags, ['COMPRESS', '-FOUND_ROWS']);
+            assert.deepEqual(cfg.replica.flags, ['COMPRESS', '-FOUND_ROWS', '-FOUND_ROWS']);
         });
 
         it('should throw if CLIENT_FOUND_ROWS flag is enabled', () => {
             for (const flag of ['CLIENT_FOUND_ROWS', 'FOUND_ROWS']) {
-                assert.throws(
-                    () =>
-                        ds._prepareServerCfg(
-                            { host: 'primary', masters: [{ host: 'primary', flags: [flag] }] },
-                            'user'
-                        ),
-                    {
-                        name: 'ImplementationError',
-                        message:
-                            '"CLIENT_FOUND_ROWS" flag for host "primary" is not supported, affectedRows must only count changed rows'
-                    }
-                );
+                assert.throws(() => ds._prepareServerCfg({ primary: { host: 'primary', flags: [flag] } }, 'user'), {
+                    name: 'ImplementationError',
+                    message:
+                        '"CLIENT_FOUND_ROWS" flag for host "primary" is not supported, affectedRows must only count changed rows'
+                });
             }
             assert.throws(
                 () =>
                     ds._prepareServerCfg(
                         {
-                            host: 'primary',
-                            slaves: [{ host: 'replica', dbCfg: { default: { flags: ['COMPRESS', ' found_rows '] } } }]
+                            primary: { host: 'primary' },
+                            replica: { host: 'replica', dbCfg: { default: { flags: ['COMPRESS', ' found_rows '] } } }
                         },
                         'user'
                     ),
@@ -221,17 +225,16 @@ describe('mysql data source', () => {
 
         it('should throw if flags are not an array', () => {
             assert.throws(
-                () =>
-                    ds._prepareServerCfg(
-                        { host: 'primary', masters: [{ host: 'primary', flags: 'COMPRESS,FOUND_ROWS' }] },
-                        'user'
-                    ),
+                () => ds._prepareServerCfg({ primary: { host: 'primary', flags: 'COMPRESS,FOUND_ROWS' } }, 'user'),
                 { name: 'ImplementationError', message: '"flags" config for host "primary" must be an array' }
             );
             assert.throws(
                 () =>
                     ds._prepareServerCfg(
-                        { host: 'primary', slaves: [{ host: 'replica', dbCfg: { default: { flags: 'COMPRESS' } } }] },
+                        {
+                            primary: { host: 'primary' },
+                            replica: { host: 'replica', dbCfg: { default: { flags: 'COMPRESS' } } }
+                        },
                         'user'
                     ),
                 { name: 'ImplementationError' }
@@ -241,52 +244,51 @@ describe('mysql data source', () => {
         it('should resolve dbCfg profile by database name', () => {
             const cfg = ds._prepareServerCfg(
                 {
-                    host: 'primary',
-                    slaves: [
-                        {
-                            host: 'replica',
-                            dbCfg: {
-                                default: { connectionLimit: 20, maxIdle: 6, idleTimeout: 15_000 },
-                                user: { maxIdle: 15 }
-                            }
+                    primary: { host: 'primary' },
+                    replica: {
+                        host: 'replica',
+                        dbCfg: {
+                            default: { connectionLimit: 20, maxIdle: 6, idleTimeout: 15_000 },
+                            user: { maxIdle: 15 }
                         }
-                    ]
+                    }
                 },
                 'user'
             );
 
-            assert.equal(cfg.SLAVE_replica.connectionLimit, 20);
-            assert.equal(cfg.SLAVE_replica.maxIdle, 15);
-            assert.equal(cfg.SLAVE_replica.idleTimeout, 15_000);
+            assert.equal(cfg.replica.connectionLimit, 20);
+            assert.equal(cfg.replica.maxIdle, 15);
+            assert.equal(cfg.replica.idleTimeout, 15_000);
         });
 
         it('should fall back to the "default" profile for databases without an override', () => {
             const cfg = ds._prepareServerCfg(
                 {
-                    host: 'primary',
-                    slaves: [
-                        {
-                            host: 'replica',
-                            dbCfg: {
-                                default: { connectionLimit: 20, maxIdle: 6, idleTimeout: 15_000 },
-                                user: { maxIdle: 15 }
-                            }
+                    primary: { host: 'primary' },
+                    replica: {
+                        host: 'replica',
+                        dbCfg: {
+                            default: { connectionLimit: 20, maxIdle: 6, idleTimeout: 15_000 },
+                            user: { maxIdle: 15 }
                         }
-                    ]
+                    }
                 },
                 'mobile'
             );
 
-            assert.equal(cfg.SLAVE_replica.connectionLimit, 20);
-            assert.equal(cfg.SLAVE_replica.maxIdle, 6);
-            assert.equal(cfg.SLAVE_replica.idleTimeout, 15_000);
+            assert.equal(cfg.replica.connectionLimit, 20);
+            assert.equal(cfg.replica.maxIdle, 6);
+            assert.equal(cfg.replica.idleTimeout, 15_000);
         });
 
         it('should throw if "dbCfg" has no "default" profile', () => {
             assert.throws(
                 () =>
                     ds._prepareServerCfg(
-                        { host: 'primary', slaves: [{ host: 'replica', dbCfg: { user: { maxIdle: 15 } } }] },
+                        {
+                            primary: { host: 'primary' },
+                            replica: { host: 'replica', dbCfg: { user: { maxIdle: 15 } } }
+                        },
                         'mobile'
                     ),
                 {
@@ -301,16 +303,14 @@ describe('mysql data source', () => {
                 () =>
                     ds._prepareServerCfg(
                         {
-                            host: 'primary',
-                            slaves: [
-                                {
-                                    host: 'replica',
-                                    dbCfg: {
-                                        default: { connectionLimit: 20, maxIdle: 6 },
-                                        user: { connectionLimit: 10, maxIdle: 15 }
-                                    }
+                            primary: { host: 'primary' },
+                            replica: {
+                                host: 'replica',
+                                dbCfg: {
+                                    default: { connectionLimit: 20, maxIdle: 6 },
+                                    user: { connectionLimit: 10, maxIdle: 15 }
                                 }
-                            ]
+                            }
                         },
                         'user'
                     ),

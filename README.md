@@ -22,13 +22,13 @@ module.exports = {
                     default: {
                         user: 'dbuser',
                         password: '…',
-                        masters: [{ host: 'db01' }],
-                        slaves: [{ host: 'db02' }, { host: 'db03' }],
+                        primary: { host: 'mysql-rw.example.com' }, // read-write endpoint
+                        replica: { host: 'mysql-ro.example.com' }, // read-only endpoint (optional)
                     },
                     specialServer: {
                         user: 'dbuser2',
                         password: '…',
-                        masters: [{ host: 'specialdb01' }],
+                        primary: { host: 'special-rw.example.com' },
                     },
                 },
             },
@@ -38,16 +38,36 @@ module.exports = {
 };
 ```
 
+Each server has exactly one `primary` (read-write) and at most one `replica` (read-only) endpoint, e.g. MySQL Router
+services routing to the primary or the replicas respectively. Load balancing and failover are left to these endpoints.
+
+- Connection pools are created lazily per server, database and endpoint.
+- Without a `replica`, read queries are executed on the `primary`. If a `replica` is configured but not available,
+  read queries fail – there is no automatic fallback to the `primary`.
+- Pool options (`connectionLimit`, `maxIdle`, `idleTimeout`, …) can be set per endpoint and overridden per database
+  via `dbCfg` (the `default` settings are mandatory):
+
+```js
+replica: {
+    host: 'mysql-ro.example.com',
+    dbCfg: {
+        default: { connectionLimit: 10, maxIdle: 2, idleTimeout: 10_000 },
+        reporting: { connectionLimit: 30, maxIdle: 5 },
+    },
+},
+```
+
 ### Use data source in resources
 
-`SELECT` queries may be executed on one of the `slaves` servers (if present), unless `useMaster` is set to `true`.
+`SELECT` queries are executed on the `replica` (if configured), unless `usePrimary` is set to `true`, e.g. to read data
+right after writing it (replication lag).
 
 ```js
 // Get a Context instance
 const db = api.dataSources.mysql.getContext({
     db: 'users', // database name
     // server: 'default', // default: 'default'
-    // useMaster: false, // default: false
+    // usePrimary: false, // default: false
 });
 
 // Query
@@ -85,7 +105,7 @@ const firstname = await db.queryOne(
 
 ### Insert, update, delete
 
-Write queries are executed on `master` servers automatically, even when `useMaster` was set to `false` in `getContext`.
+Write queries and transactions are always executed on the `primary`, even when `usePrimary` was set to `false` in `getContext`.
 
 ```js
 // Insert a row

@@ -8,7 +8,7 @@ const ciCfg = require('./ci-config');
 
 describe('init queries', () => {
     const db = process.env.MYSQL_DATABASE || 'flora_mysql_testdb';
-    const ctxCfg = { db, useMaster: true };
+    const ctxCfg = { db, usePrimary: true };
     let ds;
 
     afterEach(() => ds.close());

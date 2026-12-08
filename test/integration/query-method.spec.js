@@ -10,7 +10,7 @@ const ciCfg = require('./ci-config');
 describe('datasource-mysql', () => {
     const ds = FloraMysqlFactory.create(ciCfg);
     const db = process.env.MYSQL_DATABASE || 'flora_mysql_testdb';
-    const ctx = ds.getContext({ db, useMaster: true });
+    const ctx = ds.getContext({ db, usePrimary: true });
 
     after(() => ds.close());
 
