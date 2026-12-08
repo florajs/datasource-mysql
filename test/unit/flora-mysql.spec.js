@@ -1,12 +1,11 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { describe, it } = require('node:test');
+const { afterEach, beforeEach, describe, it, mock } = require('node:test');
+const mysql = require('mysql2/promise');
 
 const { FloraMysqlFactory } = require('../FloraMysqlFactory');
 const astTpl = require('../ast-tpl');
-const status = require('../../lib/connection-status');
-const { PRIMARY, REPLICA } = require('../../lib/connection-type');
 
 describe('mysql data source', () => {
     const ds = FloraMysqlFactory.create();
@@ -166,139 +165,148 @@ describe('mysql data source', () => {
         });
     });
 
-    describe('_prepareServerCfg', () => {
-        it('should pass through plain pool options unchanged', () => {
-            const cfg = ds._prepareServerCfg(
-                {
-                    host: 'primary',
-                    primary: { host: 'primary' },
-                    replica: { host: 'replica', connectionLimit: 20, maxIdle: 15, idleTimeout: 20_000 }
-                },
-                'user'
-            );
-
-            assert.equal(cfg.replica.connectionLimit, 20);
-            assert.equal(cfg.replica.maxIdle, 15);
-            assert.equal(cfg.replica.idleTimeout, 20_000);
+    describe('server config', () => {
+        // fake pool: records its config and hands out connections that do nothing
+        const fakePool = (config) => ({
+            config,
+            getConnection: async () => ({
+                config,
+                connection: {},
+                query: async () => [[], []],
+                release: () => {}
+            }),
+            end: async () => {}
         });
 
-        it('should throw if CLIENT_FOUND_ROWS flag is enabled', () => {
-            for (const flag of ['CLIENT_FOUND_ROWS', 'FOUND_ROWS']) {
-                assert.throws(() => ds._prepareServerCfg({ primary: { host: 'primary', flags: [flag] } }, 'user'), {
+        beforeEach(() => mock.method(mysql, 'createPool', fakePool));
+        afterEach(() => mock.restoreAll());
+
+        /**
+         * Run a query on a data source with the given "default" server config.
+         *
+         * @param {Object} serverCfg
+         * @param {string} [database=user]
+         * @returns {Promise.<Object.<string, Object>>} configs of the created pools by host
+         */
+        async function createdPools(serverCfg, database = 'user') {
+            const ds = FloraMysqlFactory.create({ servers: { default: serverCfg } });
+            await ds.getContext({ db: database }).query('SELECT 1');
+
+            return Object.fromEntries(mysql.createPool.mock.calls.map(({ arguments: [cfg] }) => [cfg.host, cfg]));
+        }
+
+        it('should pass through plain pool options unchanged', async () => {
+            const pools = await createdPools({
+                primary: { host: 'primary' },
+                replica: { host: 'replica', connectionLimit: 20, maxIdle: 15, idleTimeout: 20_000 }
+            });
+
+            assert.equal(pools.replica.connectionLimit, 20);
+            assert.equal(pools.replica.maxIdle, 15);
+            assert.equal(pools.replica.idleTimeout, 20_000);
+        });
+
+        ['CLIENT_FOUND_ROWS', 'FOUND_ROWS', ' found_rows '].forEach((flag) => {
+            it(`should reject the ${JSON.stringify(flag)} flag`, async () => {
+                await assert.rejects(createdPools({ primary: { host: 'primary', flags: ['INTERACTIVE', flag] } }), {
                     name: 'ImplementationError',
                     message:
                         '"CLIENT_FOUND_ROWS" flag for host "primary" is not supported, affectedRows must only count changed rows'
                 });
-            }
-            assert.throws(
-                () =>
-                    ds._prepareServerCfg(
-                        {
-                            primary: { host: 'primary' },
-                            replica: { host: 'replica', dbCfg: { default: { flags: ['COMPRESS', ' found_rows '] } } }
-                        },
-                        'user'
-                    ),
-                { name: 'ImplementationError' }
-            );
+            });
         });
 
-        it('should throw if flags are not an array', () => {
-            assert.throws(
-                () => ds._prepareServerCfg({ primary: { host: 'primary', flags: 'COMPRESS,FOUND_ROWS' } }, 'user'),
-                { name: 'ImplementationError', message: '"flags" config for host "primary" must be an array' }
-            );
-            assert.throws(
-                () =>
-                    ds._prepareServerCfg(
-                        {
-                            primary: { host: 'primary' },
-                            replica: { host: 'replica', dbCfg: { default: { flags: 'COMPRESS' } } }
-                        },
-                        'user'
-                    ),
-                { name: 'ImplementationError' }
-            );
-        });
-
-        it('should resolve dbCfg profile by database name', () => {
-            const cfg = ds._prepareServerCfg(
-                {
+        it('should reject the FOUND_ROWS flag in "dbCfg" settings', async () => {
+            await assert.rejects(
+                createdPools({
                     primary: { host: 'primary' },
-                    replica: {
-                        host: 'replica',
-                        dbCfg: {
-                            default: { connectionLimit: 20, maxIdle: 6, idleTimeout: 15_000 },
-                            user: { maxIdle: 15 }
-                        }
-                    }
-                },
-                'user'
-            );
-
-            assert.equal(cfg.replica.connectionLimit, 20);
-            assert.equal(cfg.replica.maxIdle, 15);
-            assert.equal(cfg.replica.idleTimeout, 15_000);
-        });
-
-        it('should fall back to the "default" profile for databases without an override', () => {
-            const cfg = ds._prepareServerCfg(
-                {
-                    primary: { host: 'primary' },
-                    replica: {
-                        host: 'replica',
-                        dbCfg: {
-                            default: { connectionLimit: 20, maxIdle: 6, idleTimeout: 15_000 },
-                            user: { maxIdle: 15 }
-                        }
-                    }
-                },
-                'mobile'
-            );
-
-            assert.equal(cfg.replica.connectionLimit, 20);
-            assert.equal(cfg.replica.maxIdle, 6);
-            assert.equal(cfg.replica.idleTimeout, 15_000);
-        });
-
-        it('should throw if "dbCfg" has no "default" profile', () => {
-            assert.throws(
-                () =>
-                    ds._prepareServerCfg(
-                        {
-                            primary: { host: 'primary' },
-                            replica: { host: 'replica', dbCfg: { user: { maxIdle: 15 } } }
-                        },
-                        'mobile'
-                    ),
+                    replica: { host: 'replica', dbCfg: { default: { flags: ['FOUND_ROWS'] } } }
+                }),
                 {
                     name: 'ImplementationError',
-                    message: '"dbCfg" config for host "replica" must include a "default" profile'
+                    message:
+                        '"CLIENT_FOUND_ROWS" flag for host "replica" is not supported, affectedRows must only count changed rows'
                 }
             );
         });
 
-        it('should throw if a resolved profile has maxIdle greater than connectionLimit', () => {
-            assert.throws(
-                () =>
-                    ds._prepareServerCfg(
-                        {
-                            primary: { host: 'primary' },
-                            replica: {
-                                host: 'replica',
-                                dbCfg: {
-                                    default: { connectionLimit: 20, maxIdle: 6 },
-                                    user: { connectionLimit: 10, maxIdle: 15 }
-                                }
+        it('should reject flags that are not an array', async () => {
+            await assert.rejects(createdPools({ primary: { host: 'primary', flags: 'INTERACTIVE' } }), {
+                name: 'ImplementationError',
+                message: '"flags" config for host "primary" must be an array'
+            });
+        });
+
+        it('should reject flags in "dbCfg" settings that are not an array', async () => {
+            await assert.rejects(
+                createdPools({
+                    primary: { host: 'primary' },
+                    replica: { host: 'replica', dbCfg: { default: { flags: 'INTERACTIVE' } } }
+                }),
+                { name: 'ImplementationError', message: '"flags" config for host "replica" must be an array' }
+            );
+        });
+
+        describe('"dbCfg" settings', () => {
+            const serverCfg = {
+                primary: { host: 'primary' },
+                replica: {
+                    host: 'replica',
+                    dbCfg: {
+                        default: { connectionLimit: 20, maxIdle: 6, idleTimeout: 15_000 },
+                        user: { maxIdle: 15 }
+                    }
+                }
+            };
+
+            it('should resolve the settings by database name', async () => {
+                const pools = await createdPools(serverCfg, 'user');
+
+                assert.equal(pools.replica.connectionLimit, 20);
+                assert.equal(pools.replica.maxIdle, 15);
+                assert.equal(pools.replica.idleTimeout, 15_000);
+            });
+
+            it('should fall back to the "default" settings for databases without an override', async () => {
+                const pools = await createdPools(serverCfg, 'mobile');
+
+                assert.equal(pools.replica.connectionLimit, 20);
+                assert.equal(pools.replica.maxIdle, 6);
+                assert.equal(pools.replica.idleTimeout, 15_000);
+            });
+
+            it('should reject a "dbCfg" without "default" settings', async () => {
+                await assert.rejects(
+                    createdPools({
+                        primary: { host: 'primary' },
+                        replica: { host: 'replica', dbCfg: { user: { maxIdle: 15 } } }
+                    }),
+                    {
+                        name: 'ImplementationError',
+                        message: '"dbCfg" config for host "replica" must include "default" settings'
+                    }
+                );
+            });
+
+            it('should reject resolved settings with maxIdle greater than connectionLimit', async () => {
+                await assert.rejects(
+                    createdPools({
+                        primary: { host: 'primary' },
+                        replica: {
+                            host: 'replica',
+                            dbCfg: {
+                                default: { connectionLimit: 20, maxIdle: 6 },
+                                user: { connectionLimit: 10, maxIdle: 15 }
                             }
-                        },
-                        'user'
-                    ),
-                {
-                    name: 'ImplementationError',
-                    message: 'Resolved maxIdle (15) exceeds connectionLimit (10) for host "replica", database "user"'
-                }
-            );
+                        }
+                    }),
+                    {
+                        name: 'ImplementationError',
+                        message:
+                            'Resolved maxIdle (15) exceeds connectionLimit (10) for host "replica", database "user"'
+                    }
+                );
+            });
         });
     });
 });

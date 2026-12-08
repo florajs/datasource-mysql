@@ -79,10 +79,10 @@ function initConnection(connection, initConfigs) {
 }
 
 /**
- * Resolve a host config that specifies per-database pool profiles via "dbCfg" instead of
+ * Resolve a host config that specifies per-database pool settings via "dbCfg" instead of
  * flat connectionLimit/maxIdle/idleTimeout values.
  *
- * "dbCfg" is an object with a mandatory "default" profile and optional per-database profiles
+ * "dbCfg" is an object with mandatory "default" settings and optional per-database settings
  * that are merged on top of it, e.g.:
  *   dbCfg: {
  *       default: { connectionLimit: 6, maxIdle: 2, idleTimeout: 10_000 },
@@ -99,7 +99,7 @@ function resolveHostCfg(hostCfg, database) {
 
     const { dbCfg, ...rest } = hostCfg;
     if (!Object.hasOwn(dbCfg, 'default')) {
-        throw new ImplementationError(`"dbCfg" config for host "${hostCfg.host}" must include a "default" profile`);
+        throw new ImplementationError(`"dbCfg" config for host "${hostCfg.host}" must include "default" settings`);
     }
 
     const resolved = { ...rest, ...dbCfg.default, ...(dbCfg[database] || {}) };
