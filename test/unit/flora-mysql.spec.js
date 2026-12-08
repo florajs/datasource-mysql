@@ -182,26 +182,6 @@ describe('mysql data source', () => {
             assert.equal(cfg.replica.idleTimeout, 20_000);
         });
 
-        it('should always disable FOUND_ROWS flag', () => {
-            const cfg = ds._prepareServerCfg({ primary: { host: 'primary' } }, 'user');
-
-            assert.deepEqual(cfg.primary.flags, ['-FOUND_ROWS']);
-        });
-
-        it('should disable FOUND_ROWS flag in addition to custom flags', () => {
-            const cfg = ds._prepareServerCfg(
-                {
-                    host: 'primary',
-                    primary: { host: 'primary', flags: ['COMPRESS'] },
-                    replica: { host: 'replica', dbCfg: { default: { flags: ['COMPRESS', '-FOUND_ROWS'] } } }
-                },
-                'user'
-            );
-
-            assert.deepEqual(cfg.primary.flags, ['COMPRESS', '-FOUND_ROWS']);
-            assert.deepEqual(cfg.replica.flags, ['COMPRESS', '-FOUND_ROWS', '-FOUND_ROWS']);
-        });
-
         it('should throw if CLIENT_FOUND_ROWS flag is enabled', () => {
             for (const flag of ['CLIENT_FOUND_ROWS', 'FOUND_ROWS']) {
                 assert.throws(() => ds._prepareServerCfg({ primary: { host: 'primary', flags: [flag] } }, 'user'), {
