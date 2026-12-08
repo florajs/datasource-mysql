@@ -66,12 +66,14 @@ describe('context', () => {
             const context = ds.getContext(options);
 
             assert.deepEqual(options, { db, usePrimary: true });
-            assert.deepEqual(context.ctx, { db, type: PRIMARY, server: 'default' });
+            assert.deepEqual(context.ctx, { db, server: 'default' });
+            assert.equal(context.usePrimary, true);
         });
 
         it('should not use a primary connection if usePrimary is false', () => {
             const context = ds.getContext({ db, usePrimary: false });
             assert.deepEqual(context.ctx, { db, server: 'default' });
+            assert.equal(context.usePrimary, false);
         });
     });
 
@@ -85,6 +87,13 @@ describe('context', () => {
 
             const [call] = ds._query.mock.calls;
             assert.deepEqual(call.arguments, [{ type: REPLICA, db, server: 'default' }, 'SELECT 1 FROM dual']);
+        });
+
+        it('should use a primary connection if usePrimary is true', async () => {
+            await ds.getContext({ db, usePrimary: true }).query('SELECT 1 FROM dual');
+
+            const [call] = ds._query.mock.calls;
+            assert.deepEqual(call.arguments, [{ type: PRIMARY, db, server: 'default' }, 'SELECT 1 FROM dual']);
         });
 
         it('should handle placeholders', async () => {
