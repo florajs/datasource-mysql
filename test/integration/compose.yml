@@ -1,0 +1,24 @@
+# MySQL servers for integration tests: two independent servers (no replication),
+# the replica is made read-only by the tests themselves.
+name: flora-mysql-testdb
+
+x-mysql: &mysql
+    image: mysql:${MYSQL_VERSION:-8.4}
+    environment:
+        MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+        MYSQL_DATABASE: ${MYSQL_DATABASE:-flora_mysql_testdb}
+    tmpfs: /var/lib/mysql
+    healthcheck:
+        # connect via TCP: the temporary server during initialization only listens on the socket
+        test: mysql --host=127.0.0.1 --user=root --execute='SELECT 1' ${MYSQL_DATABASE:-flora_mysql_testdb}
+        interval: 1s
+        retries: 120
+
+services:
+    primary:
+        <<: *mysql
+        ports: ['${MYSQL_PORT:-3306}:3306']
+
+    replica:
+        <<: *mysql
+        ports: ['${MYSQL_REPLICA_PORT:-3307}:3306']

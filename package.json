@@ -4,13 +4,10 @@
   "description": "MySQL connection for Flora",
   "main": "index.js",
   "scripts": {
-    "test:cleanup": "docker rm --force flora-mysql-testdb flora-mysql-testdb-replica",
-    "test:start-testdb": "docker run -d --name flora-mysql-testdb -e MYSQL_ALLOW_EMPTY_PASSWORD=yes -e MYSQL_DATABASE=${MYSQL_DATABASE:-flora_mysql_testdb} -p ${MYSQL_PORT:-3306}:3306 --tmpfs \"/var/lib/mysql\" mysql:${MYSQL_VERSION:-8.4}",
-    "test:start-testdb-replica": "docker run -d --name flora-mysql-testdb-replica -e MYSQL_ALLOW_EMPTY_PASSWORD=yes -e MYSQL_DATABASE=${MYSQL_DATABASE:-flora_mysql_testdb} -p ${MYSQL_REPLICA_PORT:-3307}:3306 --tmpfs \"/var/lib/mysql\" mysql:${MYSQL_VERSION:-8.4}",
-    "test:mysql": "./test/integration/tool/wait-for-mysql.sh ${MYSQL_HOST:-localhost} ${MYSQL_PORT:-3306} ${MYSQL_DATABASE:-flora_mysql_testdb} && ./test/integration/tool/wait-for-mysql.sh ${MYSQL_REPLICA_HOST:-${MYSQL_HOST:-localhost}} ${MYSQL_REPLICA_PORT:-3307} ${MYSQL_DATABASE:-flora_mysql_testdb} && npm run test:ci",
-    "test:stop": "docker stop flora-mysql-testdb flora-mysql-testdb-replica",
+    "test:db:start": "docker compose -f test/integration/compose.yml up --detach --wait --force-recreate",
+    "test:db:stop": "docker compose -f test/integration/compose.yml down",
     "test:ci": "node --test test/integration/*.spec.js",
-    "test-ci": "npm run test:cleanup; npm run test:start-testdb && npm run test:start-testdb-replica && npm run test:mysql; npm run test:stop",
+    "test-ci": "npm run test:db:start && npm run test:ci; status=$?; npm run test:db:stop; exit $status",
     "test-unit": "node --test test/unit/*.spec.js test/unit/**/*.spec.js",
     "test": "npm run test-unit && npm run test-ci",
     "lint": "eslint ."
