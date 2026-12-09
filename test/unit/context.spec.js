@@ -67,13 +67,11 @@ describe('context', () => {
 
             assert.deepEqual(options, { db, usePrimary: true });
             assert.deepEqual(context.ctx, { db, server: 'default' });
-            assert.equal(context.usePrimary, true);
         });
 
-        it('should not use a primary connection if usePrimary is false', () => {
-            const context = ds.getContext({ db, usePrimary: false });
-            assert.deepEqual(context.ctx, { db, server: 'default' });
-            assert.equal(context.usePrimary, false);
+        it('should not expose usePrimary', () => {
+            const context = ds.getContext({ db, usePrimary: true });
+            assert.equal(Object.hasOwn(context, 'usePrimary'), false);
         });
     });
 
@@ -87,13 +85,6 @@ describe('context', () => {
 
             const [call] = ds._query.mock.calls;
             assert.deepEqual(call.arguments, [{ type: REPLICA, db, server: 'default' }, 'SELECT 1 FROM dual']);
-        });
-
-        it('should use a primary connection if usePrimary is true', async () => {
-            await ds.getContext({ db, usePrimary: true }).query('SELECT 1 FROM dual');
-
-            const [call] = ds._query.mock.calls;
-            assert.deepEqual(call.arguments, [{ type: PRIMARY, db, server: 'default' }, 'SELECT 1 FROM dual']);
         });
 
         it('should handle placeholders', async () => {
@@ -114,6 +105,45 @@ describe('context', () => {
                 { type: REPLICA, db, server: 'default' },
                 `SELECT id FROM "t" WHERE col1 = 'val1'`
             ]);
+        });
+    });
+
+    describe('read queries', () => {
+        beforeEach(() =>
+            mock.method(ds, '_query', async () => Promise.resolve({ results: [], fields: [{ name: 'id' }] }))
+        );
+        afterEach(() => ds._query.mock.restore());
+
+        ['query', 'queryRow', 'queryOne', 'queryCol'].forEach((method) => {
+            it(`#${method} should use a replica connection by default`, async () => {
+                await ctx[method]('SELECT 1 FROM dual');
+
+                const [call] = ds._query.mock.calls;
+                assert.deepEqual(call.arguments, [{ type: REPLICA, db, server: 'default' }, 'SELECT 1 FROM dual']);
+            });
+
+            it(`#${method} should use a primary connection if usePrimary is true`, async () => {
+                await ds.getContext({ db, usePrimary: true })[method]('SELECT 1 FROM dual');
+
+                const [call] = ds._query.mock.calls;
+                assert.deepEqual(call.arguments, [{ type: PRIMARY, db, server: 'default' }, 'SELECT 1 FROM dual']);
+            });
+        });
+
+        it('should use a replica connection if usePrimary is false', async () => {
+            await ds.getContext({ db, usePrimary: false }).query('SELECT 1 FROM dual');
+
+            const [call] = ds._query.mock.calls;
+            assert.deepEqual(call.arguments, [{ type: REPLICA, db, server: 'default' }, 'SELECT 1 FROM dual']);
+        });
+
+        it('should ignore changes to usePrimary after creation', async () => {
+            const context = ds.getContext({ db });
+            context.usePrimary = true;
+            await context.query('SELECT 1 FROM dual');
+
+            const [call] = ds._query.mock.calls;
+            assert.deepEqual(call.arguments, [{ type: REPLICA, db, server: 'default' }, 'SELECT 1 FROM dual']);
         });
     });
 
