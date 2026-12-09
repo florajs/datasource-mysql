@@ -294,23 +294,18 @@ class DataSource {
     }
 
     /**
+     * End all connection pools. A pool registered as primary and replica is ended only once.
+     *
      * @returns {Promise}
      */
-    close() {
-        // without a configured replica, the primary pool is also registered as replica pool: end it only once
-        const connectionPools = new Set();
+    async close() {
+        const pools = new Set(
+            Object.values(this._pools)
+                .flatMap((databases) => Object.values(databases))
+                .flatMap((typePools) => Object.values(typePools))
+        );
 
-        for (const [server, dbs] of Object.entries(this._pools)) {
-            for (const [database, pools] of Object.entries(dbs)) {
-                for (const [type, pool] of Object.entries(pools)) {
-                    if (connectionPools.has(pool)) continue;
-                    this._log.debug('closing MySQL %s pool "%s" at "%s"', type, database, server);
-                    connectionPools.add(pool);
-                }
-            }
-        }
-
-        return Promise.all([...connectionPools].map((pool) => pool.end()));
+        await Promise.all([...pools].map((pool) => pool.end()));
     }
 
     getContext(ctx) {
