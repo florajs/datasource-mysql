@@ -309,4 +309,45 @@ describe('mysql data source', () => {
             });
         });
     });
+
+    describe('closing connection pools', () => {
+        // fake pool: hands out connections that do nothing, records end() calls
+        const fakePool = () => ({
+            getConnection: async () => ({ config: {}, connection: {}, query: async () => [[], []], release: () => {} }),
+            end: mock.fn(async () => {})
+        });
+
+        beforeEach(() => mock.method(mysql, 'createPool', fakePool));
+        afterEach(() => mock.restoreAll());
+
+        /**
+         * Run a query, close the data source and return how often each created pool was ended, by host.
+         *
+         * @param {Object} serverCfg
+         * @returns {Promise.<Object.<string, number>>} e.g. { primary: 1, replica: 1 }
+         */
+        async function endCallsByHost(serverCfg) {
+            const ds = FloraMysqlFactory.create({ servers: { default: serverCfg } });
+            await ds.getContext({ db: 'user' }).query('SELECT 1');
+            await ds.close();
+
+            return Object.fromEntries(
+                mysql.createPool.mock.calls.map(({ arguments: [{ host }], result }) => [
+                    host,
+                    result.end.mock.callCount()
+                ])
+            );
+        }
+
+        it('should create only a primary pool and end it once without a configured replica', async () => {
+            assert.deepEqual(await endCallsByHost({ primary: { host: 'primary' } }), { primary: 1 });
+        });
+
+        it('should end primary and replica pool once each', async () => {
+            assert.deepEqual(await endCallsByHost({ primary: { host: 'primary' }, replica: { host: 'replica' } }), {
+                primary: 1,
+                replica: 1
+            });
+        });
+    });
 });

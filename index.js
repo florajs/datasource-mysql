@@ -18,7 +18,7 @@ const { PRIMARY, REPLICA } = require('./lib/connection-type');
  *
  * @typedef {Object} ConnectionPools
  * @property {import('mysql2/promise').Pool} primary - read-write endpoint
- * @property {import('mysql2/promise').Pool} [replica] - read-only endpoint (optional)
+ * @property {import('mysql2/promise').Pool} replica - read-only endpoint (same pool as primary if no replica is configured)
  */
 
 /**
@@ -250,18 +250,20 @@ class DataSource {
      * @returns {Promise}
      */
     close() {
-        const connectionPools = [];
+        // without a configured replica, the primary pool is also registered as replica pool: end it only once
+        const connectionPools = new Set();
 
         for (const [server, dbs] of Object.entries(this._pools)) {
             for (const [database, pools] of Object.entries(dbs)) {
                 for (const [type, pool] of Object.entries(pools)) {
+                    if (connectionPools.has(pool)) continue;
                     this._log.debug('closing MySQL %s pool "%s" at "%s"', type, database, server);
-                    connectionPools.push(pool.end());
+                    connectionPools.add(pool);
                 }
             }
         }
 
-        return Promise.all(connectionPools);
+        return Promise.all([...connectionPools].map((pool) => pool.end()));
     }
 
     getContext(ctx) {
@@ -366,6 +368,8 @@ class DataSource {
         const pools = Object.fromEntries(
             Object.entries(poolCfgs).map(([type, poolCfg]) => [type, mysql.createPool(poolCfg)])
         );
+        // without a configured replica, read queries are executed on the primary
+        pools[REPLICA] ??= pools[PRIMARY];
 
         this._pools[server] ??= {};
         this._pools[server][database] = pools;
@@ -409,13 +413,11 @@ class DataSource {
      * @private
      */
     async _getConnection({ type, server, db }) {
-        if (type !== PRIMARY && type !== REPLICA) {
+        const pools = this._getConnectionPools(server, db);
+        const pool = Object.hasOwn(pools, type) ? pools[type] : undefined;
+        if (!pool) {
             throw new ImplementationError(`Unknown connection type "${type}"`);
         }
-
-        const pools = this._getConnectionPools(server, db);
-        // without a configured replica, read queries are executed on the primary
-        const pool = pools[type] ?? pools[PRIMARY];
 
         /** @type {import('mysql2/promise').PoolConnection} */
         const poolConnection = await pool.getConnection();
