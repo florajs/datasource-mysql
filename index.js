@@ -11,7 +11,7 @@ const optimizeAST = require('./lib/sql-query-optimizer');
 const status = require('./lib/connection-status');
 
 const Context = require('./lib/context');
-const { PRIMARY, REPLICA } = require('./lib/connection-type');
+const { PRIMARY, REPLICA, queryType } = require('./lib/connection-type');
 
 /**
  * Connection pools of a server for a single database.
@@ -279,11 +279,7 @@ class DataSource {
         if (request._status) request._status.set({ server, database, sql });
 
         try {
-            const { results } = await this._query(
-                { type: usePrimary ? PRIMARY : REPLICA, server, db: database },
-                sql,
-                _explain
-            );
+            const { results } = await this._query({ type: queryType(usePrimary), server, db: database }, sql, _explain);
 
             if (!request.page) return { data: results, totalCount: null };
             return { data: results[0], totalCount: parseInt(results[1][0].totalCount, 10) };
