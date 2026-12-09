@@ -68,26 +68,6 @@ describe('init queries', () => {
         assert.equal(maxExecutionTime, 1337);
     });
 
-    it('should handle server specific init queries', async () => {
-        const config = {
-            ...ciCfg,
-            onConnect: `SET SESSION sql_mode = 'ANSI_QUOTES'`,
-            default: { onConnect: 'SET SESSION max_execution_time = 1337' }
-        };
-
-        ds = FloraMysqlFactory.create(config);
-        const ctx = ds.getContext(ctxCfg);
-        await ctx.query('SELECT 1 FROM dual');
-
-        const [sqlMode, maxExecutionTime] = await Promise.all([
-            ctx.queryOne('SELECT @@sql_mode'),
-            ctx.queryOne('SELECT @@max_execution_time')
-        ]);
-
-        assert.match(sqlMode, /\bANSI_QUOTES\b/);
-        assert.equal(maxExecutionTime, 1337);
-    });
-
     it('should handle errors', async () => {
         const config = { ...ciCfg, onConnect: 'SELECT nonExistentAttr FROM dual' };
 

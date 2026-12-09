@@ -53,29 +53,25 @@ function checkSqlEquivalents(attributes, columns) {
  * is quite impossible in during pool connection event)
  *
  * @param {import('mysql2/promise').PoolConnection} connection
- * @param {Array.<string|Array.<string>|Function>} initConfigs
+ * @param {string|Array.<string>|Function} initCfg
  * @returns {Promise}
  */
-function initConnection(connection, initConfigs) {
-    const initQueries = initConfigs.map((initCfg) => {
-        if (typeof initCfg === 'string') {
-            return connection.query(initCfg);
-        }
+function initConnection(connection, initCfg) {
+    if (typeof initCfg === 'string') {
+        return connection.query(initCfg);
+    }
 
-        if (Array.isArray(initCfg)) {
-            return initCfg.every((item) => typeof item === 'string')
-                ? Promise.all(initCfg.map((sql) => connection.query(sql)))
-                : Promise.reject(new Error('All items must be of type string'));
-        }
+    if (Array.isArray(initCfg)) {
+        return initCfg.every((item) => typeof item === 'string')
+            ? Promise.all(initCfg.map((sql) => connection.query(sql)))
+            : Promise.reject(new Error('All items must be of type string'));
+    }
 
-        if (typeof initCfg === 'function') {
-            return initCfg(connection);
-        }
+    if (typeof initCfg === 'function') {
+        return initCfg(connection);
+    }
 
-        return Promise.reject(new Error('onConnect can either be a string, an array of strings or a function'));
-    });
-
-    return Promise.all(initQueries);
+    return Promise.reject(new Error('onConnect can either be a string, an array of strings or a function'));
 }
 
 /**
@@ -445,30 +441,26 @@ class DataSource {
         const poolConnection = await pool.getConnection();
 
         if (!this._initializedConnections.has(poolConnection.connection)) {
-            await this._initializeConnection(poolConnection, server);
+            await this._initializeConnection(poolConnection);
         }
         return poolConnection;
     }
 
     /**
-     * Execute the init queries ("onConnect") on a new connection. The pool reuses connections,
-     * so this happens only once per connection.
+     * Execute the init queries ("onConnect", the same for all servers) on a new connection.
+     * The pool reuses connections, so this happens only once per connection.
      *
      * @param {import('mysql2/promise').PoolConnection} poolConnection
-     * @param {string} server
      * @returns {Promise}
      * @private
      */
-    async _initializeConnection(poolConnection, server) {
+    async _initializeConnection(poolConnection) {
         const config = this._config;
-        const init = [Object.hasOwn(config, 'onConnect') ? config.onConnect : "SET SESSION sql_mode = 'ANSI'"];
-        if (Object.hasOwn(config, server) && Object.hasOwn(config[server], 'onConnect')) {
-            init.push(config[server].onConnect);
-        }
+        const onConnect = Object.hasOwn(config, 'onConnect') ? config.onConnect : "SET SESSION sql_mode = 'ANSI'";
 
         this._log.trace('initialize connection');
         try {
-            await initConnection(poolConnection, init);
+            await initConnection(poolConnection, onConnect);
         } catch (err) {
             // the session may be partially initialized: discard the connection instead of returning it to the pool
             poolConnection.destroy();
