@@ -210,8 +210,7 @@ describe('mysql data source', () => {
             it(`should reject the ${JSON.stringify(flag)} flag`, async () => {
                 await assert.rejects(createdPools({ primary: { host: 'primary', flags: ['INTERACTIVE', flag] } }), {
                     name: 'ImplementationError',
-                    message:
-                        '"CLIENT_FOUND_ROWS" flag for host "primary" is not supported, affectedRows must only count changed rows'
+                    message: `Flag ${JSON.stringify(flag)} for host "primary" is not supported: CLIENT_FOUND_ROWS is always disabled, affectedRows must only count changed rows`
                 });
             });
         });
@@ -225,7 +224,7 @@ describe('mysql data source', () => {
                 {
                     name: 'ImplementationError',
                     message:
-                        '"CLIENT_FOUND_ROWS" flag for host "replica" is not supported, affectedRows must only count changed rows'
+                        'Flag "FOUND_ROWS" for host "replica" is not supported: CLIENT_FOUND_ROWS is always disabled, affectedRows must only count changed rows'
                 }
             );
         });

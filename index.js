@@ -130,9 +130,13 @@ function checkFlags(poolCfg, host) {
     if (!Array.isArray(poolCfg.flags)) {
         throw new ImplementationError(`"flags" config for host "${host}" must be an array`);
     }
-    if (poolCfg.flags.some((flag) => ['FOUND_ROWS', 'CLIENT_FOUND_ROWS'].includes(String(flag).trim().toUpperCase()))) {
+    // mysql2 calls the flag FOUND_ROWS, MySQL CLIENT_FOUND_ROWS: reject both spellings
+    const foundRows = poolCfg.flags.find((flag) =>
+        ['FOUND_ROWS', 'CLIENT_FOUND_ROWS'].includes(String(flag).trim().toUpperCase())
+    );
+    if (foundRows !== undefined) {
         throw new ImplementationError(
-            `"CLIENT_FOUND_ROWS" flag for host "${host}" is not supported, affectedRows must only count changed rows`
+            `Flag "${foundRows}" for host "${host}" is not supported: CLIENT_FOUND_ROWS is always disabled, affectedRows must only count changed rows`
         );
     }
 }
