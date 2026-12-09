@@ -114,25 +114,24 @@ function resolveHostCfg(hostCfg, database) {
 }
 
 /**
- * Check the "flags" option of a pool config: it must be an array and must not enable FOUND_ROWS.
+ * Check the global "flags" option: it must be an array and must not enable FOUND_ROWS.
  *
- * @param {Object} poolCfg
- * @param {string} host - for error messages
+ * @param {Object} config
  * @private
  */
-function checkFlags(poolCfg, host) {
-    if (!Object.hasOwn(poolCfg, 'flags')) return;
+function checkFlags(config) {
+    if (!Object.hasOwn(config, 'flags')) return;
 
-    if (!Array.isArray(poolCfg.flags)) {
-        throw new ImplementationError(`"flags" config for host "${host}" must be an array`);
+    if (!Array.isArray(config.flags)) {
+        throw new ImplementationError('"flags" option must be an array');
     }
     // mysql2 calls the flag FOUND_ROWS, MySQL CLIENT_FOUND_ROWS: reject both spellings
-    const foundRows = poolCfg.flags.find((flag) =>
+    const foundRows = config.flags.find((flag) =>
         ['FOUND_ROWS', 'CLIENT_FOUND_ROWS'].includes(String(flag).trim().toUpperCase())
     );
     if (foundRows !== undefined) {
         throw new ImplementationError(
-            `Flag "${foundRows}" for host "${host}" is not supported: CLIENT_FOUND_ROWS is always disabled, affectedRows must only count changed rows`
+            `Flag "${foundRows}" is not supported: CLIENT_FOUND_ROWS is always disabled, affectedRows must only count changed rows`
         );
     }
 }
@@ -147,11 +146,15 @@ function checkFlags(poolCfg, host) {
  * @private
  */
 function buildPoolCfg(baseCfg, hostCfg, database) {
-    const poolCfg = { ...baseCfg, ...resolveHostCfg(hostCfg, database) };
-    checkFlags(poolCfg, hostCfg.host);
+    const resolvedHostCfg = resolveHostCfg(hostCfg, database);
+    // flags are the same for all connections and must not override the disabled FOUND_ROWS flag
+    if (Object.hasOwn(resolvedHostCfg, 'flags')) {
+        throw new ImplementationError(
+            `"flags" in the config of host "${hostCfg.host}" is not supported, use the global "flags" option`
+        );
+    }
 
-    // Always disable FOUND_ROWS, so affectedRows only counts actually changed rows
-    return { ...poolCfg, flags: [...(poolCfg.flags ?? []), '-FOUND_ROWS'] };
+    return { ...baseCfg, ...resolvedHostCfg };
 }
 
 function astify(dsConfig, attributes) {
@@ -214,6 +217,8 @@ class DataSource {
      * @param {Object} config
      */
     constructor(api, config) {
+        checkFlags(config);
+
         this._log = api.log.child({ component: 'datasource-mysql' });
         this._config = config;
         /** @type {{ [server: string]: { [database: string]: ConnectionPools } }} */
@@ -346,7 +351,9 @@ class DataSource {
             jsonStrings: true, // do not parse JSON
             multipleStatements: true, // pagination queries,
             enableKeepAlive: true,
-            gracefulEnd: true
+            gracefulEnd: true,
+            // Always disable FOUND_ROWS, so affectedRows only counts actually changed rows
+            flags: [...(this._config.flags ?? []), '-FOUND_ROWS']
         };
 
         return Object.fromEntries(

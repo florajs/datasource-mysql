@@ -15,16 +15,16 @@ describe('server config', () => {
         const CLIENT_INTERACTIVE = 0x00000400; // not set by mysql2 by default
 
         /**
-         * Connect with the given "primary" host config and return the client flags of the connection.
+         * Connect with the given data source options and return the client flags of the connection.
          *
-         * @param {Object} primary
+         * @param {Object} [options]
          * @returns {Promise.<number>}
          */
-        async function connectionFlags(primary) {
+        async function connectionFlags(options = {}) {
             let clientFlags;
             const ds = FloraMysqlFactory.create({
                 ...ciCfg,
-                servers: { default: { ...ciCfg.servers.default, primary } },
+                ...options,
                 onConnect: (connection) => {
                     clientFlags = connection.config.clientFlags;
                 }
@@ -40,18 +40,16 @@ describe('server config', () => {
         }
 
         it('should connect without FOUND_ROWS flag', async () => {
-            const clientFlags = await connectionFlags(ciCfg.servers.default.primary);
+            const clientFlags = await connectionFlags();
 
             assert.ok(!(clientFlags & CLIENT_FOUND_ROWS), 'FOUND_ROWS flag must not be set');
         });
 
-        [{ flags: ['INTERACTIVE'] }, { dbCfg: { default: { flags: ['INTERACTIVE'] } } }].forEach((flagsCfg) => {
-            it(`should add custom flags to the default flags: ${JSON.stringify(flagsCfg)}`, async () => {
-                const defaultFlags = await connectionFlags(ciCfg.servers.default.primary);
-                const clientFlags = await connectionFlags({ ...ciCfg.servers.default.primary, ...flagsCfg });
+        it('should add the global flags to the default flags', async () => {
+            const defaultFlags = await connectionFlags();
+            const clientFlags = await connectionFlags({ flags: ['INTERACTIVE'] });
 
-                assert.equal(clientFlags, defaultFlags | CLIENT_INTERACTIVE, 'only the INTERACTIVE flag must be added');
-            });
+            assert.equal(clientFlags, defaultFlags | CLIENT_INTERACTIVE, 'only the INTERACTIVE flag must be added');
         });
     });
 

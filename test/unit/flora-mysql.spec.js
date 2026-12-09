@@ -206,44 +206,45 @@ describe('mysql data source', () => {
             assert.equal(pools.replica.idleTimeout, 20_000);
         });
 
-        ['CLIENT_FOUND_ROWS', 'FOUND_ROWS', ' found_rows '].forEach((flag) => {
-            it(`should reject the ${JSON.stringify(flag)} flag`, async () => {
-                await assert.rejects(createdPools({ primary: { host: 'primary', flags: ['INTERACTIVE', flag] } }), {
-                    name: 'ImplementationError',
-                    message: `Flag ${JSON.stringify(flag)} for host "primary" is not supported: CLIENT_FOUND_ROWS is always disabled, affectedRows must only count changed rows`
+        describe('flags', () => {
+            const servers = { default: { primary: { host: 'primary' } } };
+
+            ['CLIENT_FOUND_ROWS', 'FOUND_ROWS', ' found_rows '].forEach((flag) => {
+                it(`should reject the ${JSON.stringify(flag)} flag`, () => {
+                    assert.throws(() => FloraMysqlFactory.create({ flags: ['INTERACTIVE', flag], servers }), {
+                        name: 'ImplementationError',
+                        message: `Flag ${JSON.stringify(flag)} is not supported: CLIENT_FOUND_ROWS is always disabled, affectedRows must only count changed rows`
+                    });
                 });
             });
-        });
 
-        it('should reject the FOUND_ROWS flag in "dbCfg" settings', async () => {
-            await assert.rejects(
-                createdPools({
-                    primary: { host: 'primary' },
-                    replica: { host: 'replica', dbCfg: { default: { flags: ['FOUND_ROWS'] } } }
-                }),
-                {
+            it('should reject flags that are not an array', () => {
+                assert.throws(() => FloraMysqlFactory.create({ flags: 'INTERACTIVE', servers }), {
                     name: 'ImplementationError',
-                    message:
-                        'Flag "FOUND_ROWS" for host "replica" is not supported: CLIENT_FOUND_ROWS is always disabled, affectedRows must only count changed rows'
-                }
-            );
-        });
-
-        it('should reject flags that are not an array', async () => {
-            await assert.rejects(createdPools({ primary: { host: 'primary', flags: 'INTERACTIVE' } }), {
-                name: 'ImplementationError',
-                message: '"flags" config for host "primary" must be an array'
+                    message: '"flags" option must be an array'
+                });
             });
-        });
 
-        it('should reject flags in "dbCfg" settings that are not an array', async () => {
-            await assert.rejects(
-                createdPools({
-                    primary: { host: 'primary' },
-                    replica: { host: 'replica', dbCfg: { default: { flags: 'INTERACTIVE' } } }
-                }),
-                { name: 'ImplementationError', message: '"flags" config for host "replica" must be an array' }
-            );
+            it('should reject flags in a host config', async () => {
+                await assert.rejects(createdPools({ primary: { host: 'primary', flags: ['INTERACTIVE'] } }), {
+                    name: 'ImplementationError',
+                    message: '"flags" in the config of host "primary" is not supported, use the global "flags" option'
+                });
+            });
+
+            it('should reject flags in "dbCfg" settings', async () => {
+                await assert.rejects(
+                    createdPools({
+                        primary: { host: 'primary' },
+                        replica: { host: 'replica', dbCfg: { default: { flags: ['INTERACTIVE'] } } }
+                    }),
+                    {
+                        name: 'ImplementationError',
+                        message:
+                            '"flags" in the config of host "replica" is not supported, use the global "flags" option'
+                    }
+                );
+            });
         });
 
         describe('"dbCfg" settings', () => {

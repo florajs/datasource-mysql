@@ -17,7 +17,8 @@ module.exports = {
         mysql: {
             constructor: require('@florajs/datasource-mysql'),
             options: {
-                onConnect: ['SET SESSION max_execution_time = 30000'],
+                onConnect: ['SET SESSION max_execution_time = 30000'], // init queries for all connections
+                // flags: ['-LOCAL_FILES'], // MySQL client flags for all connections (add, or remove with "-")
                 servers: {
                     default: {
                         user: 'dbuser',
@@ -142,7 +143,7 @@ const { insertId, affectedRows } = await db.insert('profiles', { firstname: 'Max
 const { affectedRows } = await db.update('profiles', { firstname: 'Max' }, { id: 1000 });
 ```
 
-`affectedRows` only counts rows that were **actually changed**. Rows matching the `WHERE` clause that already contain the new values are not counted (the MySQL client flag `CLIENT_FOUND_ROWS` is always disabled; a host's `flags` config must be an array and must not contain `CLIENT_FOUND_ROWS` (or `FOUND_ROWS`), otherwise an `ImplementationError` is thrown). Keep in mind that columns like `updatedAt: db.raw('NOW()')` or `ON UPDATE CURRENT_TIMESTAMP` usually change the row anyway.
+`affectedRows` only counts rows that were **actually changed**. Rows matching the `WHERE` clause that already contain the new values are not counted (the MySQL client flag `CLIENT_FOUND_ROWS` is always disabled; the `flags` option must not contain `CLIENT_FOUND_ROWS` (or `FOUND_ROWS`), otherwise an `ImplementationError` is thrown). Keep in mind that columns like `updatedAt: db.raw('NOW()')` or `ON UPDATE CURRENT_TIMESTAMP` usually change the row anyway.
 
 For `upsert()` (`INSERT … ON DUPLICATE KEY UPDATE`), MySQL reports per row:
 
