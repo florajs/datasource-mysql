@@ -278,15 +278,19 @@ class DataSource {
         if (request.page) sql += '; SELECT FOUND_ROWS() AS totalCount';
         if (request._status) request._status.set({ server, database, sql });
 
-        return this._query({ type: usePrimary ? PRIMARY : REPLICA, server, db: database }, sql, _explain)
-            .then(({ results }) => ({
-                data: !request.page ? results : results[0],
-                totalCount: !request.page ? null : parseInt(results[1][0].totalCount, 10)
-            }))
-            .catch((err) => {
-                this._log.info(err);
-                throw err;
-            });
+        try {
+            const { results } = await this._query(
+                { type: usePrimary ? PRIMARY : REPLICA, server, db: database },
+                sql,
+                _explain
+            );
+
+            if (!request.page) return { data: results, totalCount: null };
+            return { data: results[0], totalCount: parseInt(results[1][0].totalCount, 10) };
+        } catch (err) {
+            this._log.info(err);
+            throw err;
+        }
     }
 
     /**
