@@ -284,7 +284,8 @@ class DataSource {
             if (!request.page) return { data: results, totalCount: null };
             return { data: results[0], totalCount: parseInt(results[1][0].totalCount, 10) };
         } catch (err) {
-            this._log.info(err);
+            // flora logs the error itself (as "Server error"), this adds the query context for debugging
+            this._log.debug({ err, server, database, sql }, 'MySQL query failed');
             throw err;
         }
     }
