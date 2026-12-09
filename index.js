@@ -117,6 +117,43 @@ function resolveHostCfg(hostCfg, database) {
     return resolved;
 }
 
+/**
+ * Check the "flags" option of a pool config: it must be an array and must not enable FOUND_ROWS.
+ *
+ * @param {Object} poolCfg
+ * @param {string} host - for error messages
+ * @private
+ */
+function checkFlags(poolCfg, host) {
+    if (!Object.hasOwn(poolCfg, 'flags')) return;
+
+    if (!Array.isArray(poolCfg.flags)) {
+        throw new ImplementationError(`"flags" config for host "${host}" must be an array`);
+    }
+    if (poolCfg.flags.some((flag) => ['FOUND_ROWS', 'CLIENT_FOUND_ROWS'].includes(String(flag).trim().toUpperCase()))) {
+        throw new ImplementationError(
+            `"CLIENT_FOUND_ROWS" flag for host "${host}" is not supported, affectedRows must only count changed rows`
+        );
+    }
+}
+
+/**
+ * Build the pool config for a single host from the server-wide base config and the host config.
+ *
+ * @param {Object} baseCfg
+ * @param {Object} hostCfg
+ * @param {string} database
+ * @returns {Object}
+ * @private
+ */
+function buildPoolCfg(baseCfg, hostCfg, database) {
+    const poolCfg = { ...baseCfg, ...resolveHostCfg(hostCfg, database) };
+    checkFlags(poolCfg, hostCfg.host);
+
+    // Always disable FOUND_ROWS, so affectedRows only counts actually changed rows
+    return { ...poolCfg, flags: [...(poolCfg.flags ?? []), '-FOUND_ROWS'] };
+}
+
 function astify(dsConfig, attributes) {
     if (typeof dsConfig.database !== 'string') {
         throw new ImplementationError('Database must be specified');
@@ -299,7 +336,6 @@ class DataSource {
         }
 
         const baseCfg = {
-            host: serverCfg.host,
             port: serverCfg.port || 3306,
             user: serverCfg.user || this._config.user,
             password: serverCfg.password || this._config.password,
@@ -324,23 +360,7 @@ class DataSource {
                         throw new ImplementationError(`Server option "${type}" must be a single host config object`);
                     }
 
-                    const resolved = { ...baseCfg, ...resolveHostCfg(hostCfg, database) };
-                    if (Object.hasOwn(resolved, 'flags') && !Array.isArray(resolved.flags)) {
-                        throw new ImplementationError(`"flags" config for host "${hostCfg.host}" must be an array`);
-                    }
-                    if (
-                        resolved.flags?.some((flag) =>
-                            ['FOUND_ROWS', 'CLIENT_FOUND_ROWS'].includes(String(flag).trim().toUpperCase())
-                        )
-                    ) {
-                        throw new ImplementationError(
-                            `"CLIENT_FOUND_ROWS" flag for host "${hostCfg.host}" is not supported, affectedRows must only count changed rows`
-                        );
-                    }
-                    // Always disable FOUND_ROWS, so affectedRows only counts actually changed rows
-                    resolved.flags = [...(resolved.flags ?? []), '-FOUND_ROWS'];
-
-                    return [type, resolved];
+                    return [type, buildPoolCfg(baseCfg, hostCfg, database)];
                 })
         );
     }
