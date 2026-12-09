@@ -222,6 +222,8 @@ class DataSource {
         this._config = config;
         /** @type {{ [server: string]: { [database: string]: ConnectionPools } }} */
         this._pools = {};
+        /** mysql2 core connections on which the init queries have been executed */
+        this._initializedConnections = new WeakSet();
         this._status = config._status;
 
         if (this._status) this._status.onStatus(() => this._status.set('pools', status(this._pools)));
@@ -446,8 +448,22 @@ class DataSource {
         /** @type {import('mysql2/promise').PoolConnection} */
         const poolConnection = await pool.getConnection();
 
-        if (Object.hasOwn(poolConnection.connection, '_floraInitialized')) return poolConnection;
+        if (!this._initializedConnections.has(poolConnection.connection)) {
+            await this._initializeConnection(poolConnection, server);
+        }
+        return poolConnection;
+    }
 
+    /**
+     * Execute the init queries ("onConnect") on a new connection. The pool reuses connections,
+     * so this happens only once per connection.
+     *
+     * @param {import('mysql2/promise').PoolConnection} poolConnection
+     * @param {string} server
+     * @returns {Promise}
+     * @private
+     */
+    async _initializeConnection(poolConnection, server) {
         const config = this._config;
         const init = [Object.hasOwn(config, 'onConnect') ? config.onConnect : "SET SESSION sql_mode = 'ANSI'"];
         if (Object.hasOwn(config, server) && Object.hasOwn(config[server], 'onConnect')) {
@@ -457,10 +473,8 @@ class DataSource {
         this._log.trace('initialize connection');
         await initConnection(poolConnection, init);
 
-        Object.defineProperty(poolConnection.connection, '_floraInitialized', { value: true });
+        this._initializedConnections.add(poolConnection.connection);
         this._status?.increment('dataSourceConnects');
-
-        return poolConnection;
     }
 }
 
