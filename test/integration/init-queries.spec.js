@@ -99,4 +99,25 @@ describe('init queries', () => {
             message: `Unknown column 'nonExistentAttr' in 'field list'`
         });
     });
+
+    it('should discard a connection if init queries fail', { timeout: 5000 }, async () => {
+        const threadIds = [];
+        const { primary } = ciCfg.servers.default;
+        ds = FloraMysqlFactory.create({
+            ...ciCfg,
+            onConnect: async (connection) => {
+                threadIds.push(connection.threadId);
+                throw new Error('init failed');
+            },
+            servers: { default: { ...ciCfg.servers.default, primary: { ...primary, connectionLimit: 1 } } }
+        });
+        const ctx = ds.getContext(ctxCfg);
+
+        await assert.rejects(ctx.query('SELECT 1 FROM dual'), { message: 'init failed' });
+        // without discarding, the only connection of the pool stays acquired and this query waits forever
+        await assert.rejects(ctx.query('SELECT 1 FROM dual'), { message: 'init failed' });
+
+        assert.equal(threadIds.length, 2);
+        assert.notEqual(threadIds[0], threadIds[1], 'a connection with failed init queries must not be reused');
+    });
 });

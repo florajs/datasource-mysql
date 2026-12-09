@@ -471,7 +471,13 @@ class DataSource {
         }
 
         this._log.trace('initialize connection');
-        await initConnection(poolConnection, init);
+        try {
+            await initConnection(poolConnection, init);
+        } catch (err) {
+            // the session may be partially initialized: discard the connection instead of returning it to the pool
+            poolConnection.destroy();
+            throw err;
+        }
 
         this._initializedConnections.add(poolConnection.connection);
         this._status?.increment('dataSourceConnects');
