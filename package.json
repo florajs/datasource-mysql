@@ -6,9 +6,9 @@
   "scripts": {
     "test:db:start": "docker compose -f test/integration/compose.yml up --detach --wait --force-recreate",
     "test:db:stop": "docker compose -f test/integration/compose.yml down",
-    "test:ci": "node --test test/integration/*.spec.js",
+    "test:ci": "node --test \"test/integration/*.spec.js\"",
     "test-ci": "npm run test:db:start && npm run test:ci; status=$?; npm run test:db:stop; exit $status",
-    "test-unit": "node --test test/unit/*.spec.js test/unit/**/*.spec.js",
+    "test-unit": "node --test \"test/unit/**/*.spec.js\"",
     "test": "npm run test-unit && npm run test-ci",
     "lint": "eslint ."
   },
