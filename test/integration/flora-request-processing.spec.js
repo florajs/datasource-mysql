@@ -3,6 +3,8 @@
 const assert = require('node:assert/strict');
 const { before, after, afterEach, describe, it } = require('node:test');
 
+const mysql = require('mysql2/promise');
+
 const astTpl = require('../ast-tpl');
 const { FloraMysqlFactory } = require('../FloraMysqlFactory');
 const ciCfg = require('./ci-config');
@@ -169,6 +171,41 @@ describe('flora request processing', () => {
 
         assert.ok(Object.hasOwn(result, 'totalCount'));
         assert.equal(result.totalCount, 2);
+    });
+
+    it('should return totalCount consistent with data despite concurrent inserts', async (t) => {
+        await ctx.insert(table, [
+            { id: 1, col1: 'foo' },
+            { id: 2, col1: 'bar' }
+        ]);
+
+        // separate connection outside of the pool, writes via execute() which is not mocked
+        const { host, port, user, password } = { ...ciCfg.servers.default, ...ciCfg.servers.default.primary };
+        const writer = await mysql.createConnection({ host, port, user, password, database });
+        t.after(() => writer.end());
+
+        // insert a row after every query of the pagination, i.e. between data and count statements
+        let nextId = 100;
+        const originalQuery = mysql.PromiseConnection.prototype.query;
+        const { mock } = t.mock.method(mysql.PromiseConnection.prototype, 'query', async function (...args) {
+            const result = await originalQuery.apply(this, args);
+            await writer.execute(`INSERT INTO ${table} (id, col1) VALUES (?, 'x')`, [nextId++]);
+            return result;
+        });
+
+        // restore immediately: the automatic restore runs only after the afterEach hooks (TRUNCATE would be intercepted)
+        const { data, totalCount } = await ds
+            .process({
+                database,
+                attributes: ['id', 'col1'],
+                queryAstRaw: astTpl,
+                limit: 1000,
+                page: 1
+            })
+            .finally(() => mock.restore());
+
+        assert.ok(mock.callCount() > 0, 'query() mock was not called, concurrent inserts were not triggered');
+        assert.equal(totalCount, data.length, 'totalCount must be consistent with the returned data');
     });
 
     it('should respect usePrimary flag', async (t) => {
