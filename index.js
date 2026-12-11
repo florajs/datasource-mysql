@@ -303,7 +303,7 @@ class DataSource {
                 .flatMap((typePools) => Object.values(typePools))
         );
 
-        await Promise.all([...pools].map((pool) => pool.end()));
+        await Promise.all(pools.values().map((pool) => pool.end()));
     }
 
     getContext(ctx) {
