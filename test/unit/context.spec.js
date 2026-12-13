@@ -227,6 +227,18 @@ describe('context', () => {
                 'SELECT "id" FROM "t" WHERE "col1" = ?',
                 `SELECT "id" FROM "t" WHERE "col1" = CURDATE()`
             ],
+            [
+                'Buffers',
+                Buffer.from('abc'),
+                'SELECT "id" FROM "t" WHERE "col1" = ?',
+                `SELECT "id" FROM "t" WHERE "col1" = X'616263'`
+            ],
+            [
+                'BigInts',
+                9007199254740993n,
+                'SELECT "id" FROM "t" WHERE "col1" = ?',
+                'SELECT "id" FROM "t" WHERE "col1" = 9007199254740993'
+            ],
             ['null', null, 'SELECT "id" FROM "t" WHERE "col1" = ?', `SELECT "id" FROM "t" WHERE "col1" = NULL`]
         ].forEach(([type, value, query, sql]) => {
             it(`should support ${type}`, async () => {
@@ -333,6 +345,7 @@ describe('context', () => {
                 'data is neither an object nor an array of objects'
             ],
             'should reject object values': [{ col1: { id: 1 } }, 'Unsupported value for column "col1"'],
+            'should reject array values': [{ col1: [1, 2] }, 'Unsupported value for column "col1"'],
             'should reject object values in an array of objects': [
                 [{ col1: 1 }, { col1: { id: 1 } }],
                 'Unsupported value for column "col1"'
@@ -365,6 +378,19 @@ describe('context', () => {
             const [call] = ctx.exec.mock.calls;
             assert.deepEqual(call.arguments, [
                 `UPDATE \`t\` SET \`col1\` = 'val1', \`col2\` = 1, \`col3\` = NOW() WHERE 1 = 1`
+            ]);
+        });
+
+        it('should accept Buffer and BigInt values in data and where clause', async () => {
+            await ctx.update(
+                't',
+                { col1: Buffer.from('abc'), col2: 9007199254740993n },
+                { col3: Buffer.from('def'), col4: 9007199254740995n }
+            );
+
+            const [call] = ctx.exec.mock.calls;
+            assert.deepEqual(call.arguments, [
+                "UPDATE `t` SET `col1` = X'616263', `col2` = 9007199254740993 WHERE `col3` = X'646566' AND `col4` = 9007199254740995"
             ]);
         });
 
@@ -420,6 +446,7 @@ describe('context', () => {
                 { id: 1 },
                 'Unsupported value for column "col1"'
             ],
+            'should reject array values in data': [{ col1: [1, 2] }, { id: 1 }, 'Unsupported value for column "col1"'],
             'should reject object values in where clause': [
                 { col1: 'val1' },
                 { id: { id: 1 } },
@@ -548,6 +575,23 @@ describe('context', () => {
                 message: 'Unsupported value for column "col1"'
             });
             assert.equal(ctx.exec.mock.callCount(), 0);
+        });
+
+        it('should reject array values in assignment list', async () => {
+            await assert.rejects(() => ctx.upsert('t', { col1: 'val1' }, { col1: [1, 2] }), {
+                name: 'ImplementationError',
+                message: 'Unsupported value for column "col1"'
+            });
+            assert.equal(ctx.exec.mock.callCount(), 0);
+        });
+
+        it('should accept Buffer and BigInt values in assignment list', async () => {
+            await ctx.upsert('t', { id: 1 }, { col1: Buffer.from('abc'), col2: 9007199254740993n });
+
+            const [call] = ctx.exec.mock.calls;
+            assert.deepEqual(call.arguments, [
+                "INSERT INTO `t` (`id`) VALUES (1) AS `new_values` ON DUPLICATE KEY UPDATE `col1` = X'616263', `col2` = 9007199254740993"
+            ]);
         });
 
         it('should accept assignment list as an array of column names', async () => {
