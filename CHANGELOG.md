@@ -1,6 +1,6 @@
 # Changelog
 
-## 8.0.0 (unreleased)
+## 8.0.0 (2026-12-13)
 
 ### Breaking changes
 
@@ -76,6 +76,8 @@ The following inputs used to produce invalid or unintended SQL and now throw an 
   `delete('t', { id: { id: 1 } })` became ``WHERE `id` = `id` = 1`` and deleted every row. Values (and the items
   of `IN` arrays in where expressions) must be scalar (`null`, boolean, number, bigint, string, `Date`, `Buffer`) or
   provide `toSqlString()` (e.g. `raw()`).
+- Array values in `insert()`/`update()`/`upsert()` data (e.g. `update('t', { a: [1, 2] }, …)` produced
+  `` `a` = 1, 2 ``). Arrays are only supported in where expressions (`IN`).
 - Empty where objects (produced `... WHERE `).
 - `undefined` values in where expressions, also inside `IN` arrays (produced `` `col` = NULL ``, which never matches).
 - Rows with different columns in multi-row `insert()`/`upsert()`. Columns were taken from the first row: additional
@@ -105,6 +107,8 @@ Without a `replica`, only `primary` is reported.
 - `insert()` with an empty array or a `null` row, `update()` with `null` data, a `null` where expression and
   `query()`/`exec()` with `null` values throw an `ImplementationError` instead of a `TypeError`.
 - `insert()` no longer interprets format specifiers like `%s` in the table name.
+- `Buffer` and bigint values are accepted as positional `values` of `query()`/`exec()` (and the other query
+  methods) instead of throwing an `ImplementationError`.
 - Hosts containing `_` are no longer truncated in the pool status.
 
 ### Other changes
@@ -112,3 +116,4 @@ Without a `replica`, only `primary` is reported.
 - Failed queries of flora requests are logged on `debug` level with `server`, `database` and `sql` instead of on
   `info` level without context. flora itself logs these errors as "Server error".
 - The error message for invalid `dbCfg` settings refers to "settings" instead of "profiles".
+- Updated dependencies: `mysql2` 3.26.6, `sql-escaper` 1.10.5.
